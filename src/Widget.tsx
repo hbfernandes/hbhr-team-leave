@@ -21,7 +21,7 @@ import {
   type Preferences,
   type Workspace,
 } from './domain';
-import { fetchCalendar, fetchDirectory } from './adapter';
+import { fetchCalendar, fetchDirectory, fetchEveryoneCalendar } from './adapter';
 import {
   exportGroups,
   inspectWorkspace,
@@ -178,6 +178,11 @@ function WidgetDialog({
 }
 
 export function Widget({ scope, legacyScope }: { scope: string; legacyScope?: string }): ReactElement {
+  const [mode, setMode] = useState<'everyone' | 'teams'>('everyone');
+  const [overviewSearch, setOverviewSearch] = useState('');
+  const [overviewDepartment, setOverviewDepartment] = useState('');
+  const [overviewManager, setOverviewManager] = useState('');
+  const [overviewRegion, setOverviewRegion] = useState('');
   const [workspace, setWorkspace] = useState<Workspace>(() => defaultWorkspace());
   const [workspaceReady, setWorkspaceReady] = useState(false);
   const [legacyRecoveryAvailable, setLegacyRecoveryAvailable] = useState(false);
@@ -225,7 +230,9 @@ export function Widget({ scope, legacyScope }: { scope: string; legacyScope?: st
   const selectedGroupId = workspace.preferences.selectedGroupId;
   const selectedGroup = workspace.groups.find((group) => group.id === selectedGroupId) ?? null;
   const selectedMemberKey = selectedGroup?.memberIds.join(',') ?? '';
-  const activeCalendarKey = `${scope}|${selectedGroup?.id ?? ''}|${month}|${selectedMemberKey}`;
+  const activeCalendarKey = mode === 'everyone'
+    ? `${scope}|everyone|${month}`
+    : `${scope}|teams|${selectedGroup?.id ?? ''}|${month}|${selectedMemberKey}`;
   const displayedCalendar = calendarValueKeyRef.current === activeCalendarKey ? calendar : null;
   const days = monthDays(month);
   const employeeById = new Map(employees.map((employee) => [employee.id, employee]));
@@ -406,7 +413,9 @@ export function Widget({ scope, legacyScope }: { scope: string; legacyScope?: st
   useEffect(() => {
     const group = workspace.groups.find((candidate) => candidate.id === workspace.preferences.selectedGroupId);
     const memberIds = group?.memberIds ?? [];
-    const requestKey = `${scope}|${group?.id ?? ''}|${month}|${memberIds.join(',')}`;
+    const requestKey = mode === 'everyone'
+      ? `${scope}|everyone|${month}`
+      : `${scope}|teams|${group?.id ?? ''}|${month}|${memberIds.join(',')}`;
     const requestId = ++calendarRequestId.current;
     const controller = new AbortController();
     const keyChanged = calendarKeyRef.current !== requestKey;
@@ -419,7 +428,7 @@ export function Widget({ scope, legacyScope }: { scope: string; legacyScope?: st
       calendarValueRef.current = null;
     }
 
-    if (workspaceScope !== scope || !workspaceReady || !group || memberIds.length === 0) {
+    if (workspaceScope !== scope || !workspaceReady || (mode === 'teams' && (!group || memberIds.length === 0))) {
       controller.abort();
       setCalendarStatus('idle');
       setCalendarError('');
@@ -430,7 +439,10 @@ export function Widget({ scope, legacyScope }: { scope: string; legacyScope?: st
     setCalendarError('');
     const requestMemberIds = [...memberIds];
 
-    void fetchCalendar(month, requestMemberIds, controller.signal)
+    const request = mode === 'everyone'
+      ? fetchEveryoneCalendar(month, controller.signal)
+      : fetchCalendar(month, requestMemberIds, controller.signal);
+    void request
       .then((result) => {
         if (
           controller.signal.aborted ||
@@ -463,9 +475,10 @@ export function Widget({ scope, legacyScope }: { scope: string; legacyScope?: st
   }, [
     calendarRefresh,
     month,
+    mode,
     scope,
-    selectedGroupId,
-    selectedMemberKey,
+    mode === 'teams' ? selectedGroupId : '',
+    mode === 'teams' ? selectedMemberKey : '',
     workspaceScope,
     workspaceReady,
   ]);
@@ -734,8 +747,25 @@ export function Widget({ scope, legacyScope }: { scope: string; legacyScope?: st
     );
   });
 
-  const overlapRows = selectedGroup && calendar
-    ? overlaps(days, displayedCalendar?.leaves ?? [], selectedGroup.memberIds)
+  const overviewEmployees = employees.filter((employee) =>
+    (!overviewSearch.trim() || employee.name.toLowerCase().includes(overviewSearch.trim().toLowerCase())) &&
+    (!overviewDepartment || employee.department === overviewDepartment) &&
+    (!overviewManager || employee.manager === overviewManager) &&
+    (!overviewRegion || employee.region === overviewRegion),
+  );
+  const unknownOverviewIds = uniqueIds(
+    (displayedCalendar?.leaves ?? []).map((leave) => leave.userId).filter((id) => !employeeById.has(id)),
+  );
+  const overviewMemberIds = [
+    ...overviewEmployees.map((employee) => employee.id),
+    ...unknownOverviewIds.filter((id) =>
+      !overviewDepartment && !overviewManager && !overviewRegion &&
+      `unknown employee (${id})`.toLowerCase().includes(overviewSearch.trim().toLowerCase()),
+    ),
+  ];
+  const timelineMemberIds = mode === 'everyone' ? overviewMemberIds : selectedGroup?.memberIds ?? [];
+  const overlapRows = displayedCalendar
+    ? overlaps(days, displayedCalendar.leaves, timelineMemberIds)
     : [];
   const overlapByDate = new Map(overlapRows.map((row) => [row.date, row]));
   const holidayByDate = new Map<string, string[]>();
@@ -756,14 +786,20 @@ export function Widget({ scope, legacyScope }: { scope: string; legacyScope?: st
   });
   const timelineStyle = { '--day-count': days.length } as CSSProperties;
   const today = new Date().toISOString().slice(0, 10);
+  const leavesByMember = new Map<string, CalendarResult['leaves']>();
+  for (const leave of displayedCalendar?.leaves ?? []) {
+    const memberLeaves = leavesByMember.get(leave.userId) ?? [];
+    memberLeaves.push(leave);
+    leavesByMember.set(leave.userId, memberLeaves);
+  }
 
   function memberName(memberId: string): string {
     return employeeById.get(memberId)?.name ?? `Unknown employee (${memberId})`;
   }
 
   function leaveFor(memberId: string, date: string): { status: 'approved' | 'pending'; label: string } | null {
-    const leaves = (displayedCalendar?.leaves ?? []).filter(
-      (leave) => leave.userId === memberId && dateInRange(date, leave.start, leave.end),
+    const leaves = (leavesByMember.get(memberId) ?? []).filter(
+      (leave) => dateInRange(date, leave.start, leave.end),
     );
     const leave = leaves.find((candidate) => candidate.status === 'approved') ?? leaves[0];
     if (!leave || (leave.status === 'pending' && !workspace.preferences.pending)) {
@@ -774,11 +810,11 @@ export function Widget({ scope, legacyScope }: { scope: string; legacyScope?: st
 
   function renderTimeline(): ReactElement {
     return (
-      <div className="timeline-shell">
-        <div aria-label={`${formatMonth(month)} team leave timeline`} className="timeline" role="grid" style={timelineStyle}>
+      <div aria-label="Leave timeline scroll area" className="timeline-shell" role="region" tabIndex={0}>
+        <div aria-label={`${formatMonth(month)} ${mode === 'everyone' ? 'everyone' : 'team'} leave timeline`} className="timeline" role="grid" style={timelineStyle}>
           <div className="timeline__row timeline__row--header" role="row">
             <div className="timeline__name timeline__name--header" role="columnheader">
-              Team member
+              {mode === 'everyone' ? 'Employee' : 'Team member'}
             </div>
             {days.map((date) => {
               const day = formatDay(date);
@@ -800,20 +836,20 @@ export function Widget({ scope, legacyScope }: { scope: string; legacyScope?: st
               );
             })}
           </div>
-          {selectedGroup?.memberIds.map((memberId) => {
+          {timelineMemberIds.map((memberId) => {
             const name = memberName(memberId);
             return (
               <div className="timeline__row" key={memberId} role="row">
                 <div className="timeline__name" role="rowheader" title={name}>
                   <span>{name}</span>
-                  {missingMemberIds.includes(memberId) && <small>Not in directory</small>}
+                  {!employeeById.has(memberId) && <small>Not in directory</small>}
                 </div>
                 {days.map((date) => {
                   const leave = leaveFor(memberId, date);
                   const weekday = new Date(`${date}T00:00:00Z`).getUTCDay();
                   return (
                     <div
-                      aria-label={`${name}, ${date}: ${leave ? leave.status : 'available'}`}
+                      aria-label={`${name}, ${date}: ${leave ? leave.status : mode === 'everyone' ? 'no leave shown' : 'available'}`}
                       className={`timeline__cell${weekday === 0 || weekday === 6 ? ' is-weekend' : ''}${holidayByDate.has(date) ? ' is-holiday' : ''}${date === today ? ' is-today' : ''}`}
                       key={`${memberId}-${date}`}
                       role="gridcell"
@@ -1102,40 +1138,46 @@ export function Widget({ scope, legacyScope }: { scope: string; legacyScope?: st
         <div className="widget-heading">
           <p className="hbhr-kicker">HBHR dashboard</p>
           <h2>Team Leave</h2>
-          <p className="widget-subtitle">Monthly overlap for your saved teams.</p>
+          <p className="widget-subtitle">Monthly leave overview and team overlap.</p>
         </div>
         <div className="widget-controls">
-          <div className="team-select-label">
-            <select
-              aria-label="Team"
-              id="team-select"
-              onChange={(event) => updatePreferences({ selectedGroupId: event.target.value })}
-              value={selectedGroupId}
-            >
-              <option value="">Select a team</option>
-              {workspace.groups.map((group) => <option key={group.id} value={group.id}>{group.name} ({group.memberIds.length})</option>)}
-            </select>
+          {mode === 'teams' && (
+            <>
+              <div className="team-select-label">
+                <select
+                  aria-label="Team"
+                  id="team-select"
+                  onChange={(event) => updatePreferences({ selectedGroupId: event.target.value })}
+                  value={selectedGroupId}
+                >
+                  <option value="">Select a team</option>
+                  {workspace.groups.map((group) => <option key={group.id} value={group.id}>{group.name} ({group.memberIds.length})</option>)}
+                </select>
+              </div>
+              <button onClick={(event) => openGroupEditor(event, selectedGroup ?? undefined)} type="button">Manage teams</button>
+            </>
+          )}
+          <div className="view-actions">
+            <div aria-label="Leave view" className="mode-switch" role="group">
+              <button aria-pressed={mode === 'everyone'} onClick={() => setMode('everyone')} type="button">Everyone</button>
+              <button aria-pressed={mode === 'teams'} onClick={() => setMode('teams')} type="button">Teams</button>
+            </div>
+            <button aria-label="Refresh team leave" disabled={directoryStatus === 'loading' || calendarStatus === 'loading'} onClick={handleRefresh} type="button">
+              Refresh
+            </button>
           </div>
-          <button onClick={(event) => openGroupEditor(event, selectedGroup ?? undefined)} type="button">Manage teams</button>
-          <button aria-label="Refresh team leave" disabled={directoryStatus === 'loading' || calendarStatus === 'loading'} onClick={handleRefresh} type="button">
-            Refresh
-          </button>
-          <button
-            aria-controls="team-leave-body"
-            aria-expanded={!workspace.preferences.collapsed}
-            className="collapse-button"
-            onClick={() => updatePreferences({ collapsed: !workspace.preferences.collapsed })}
-            type="button"
-          >
-            {workspace.preferences.collapsed ? 'Expand' : 'Collapse'}
-          </button>
         </div>
       </header>
 
       {storageError && <p className="status-message status-message--error" role="alert">{storageError}</p>}
-      {directoryError && <p className="status-message status-message--error" role="alert">{directoryError} Saved teams were kept.</p>}
+      {directoryError && <p className="status-message status-message--error" role="alert">
+        {directoryError} {mode === 'everyone'
+          ? employees.length > 0
+            ? 'Showing the last successful directory. Use Refresh to retry.'
+            : 'Everyone view needs the directory. Use Refresh to retry.'
+          : 'Saved teams were kept.'}
+      </p>}
 
-      {!workspace.preferences.collapsed && (
         <div id="team-leave-body">
           {legacyRecoveryAvailable && (
             <section aria-label="Legacy workspace recovery" className="empty-state recovery-state" role="status">
@@ -1162,23 +1204,54 @@ export function Widget({ scope, legacyScope }: { scope: string; legacyScope?: st
                 <input checked={workspace.preferences.pending} onChange={(event) => updatePreferences({ pending: event.target.checked })} type="checkbox" />
                 Show pending
               </label>
-              <label className="threshold-label" htmlFor="warning-threshold">
-                Warn at
-                <input id="warning-threshold" inputMode="numeric" max={1_000} min={1} onBlur={handleThresholdBlur} onChange={handleThresholdChange} type="number" value={thresholdInput} />
-                away
-              </label>
+              {mode === 'teams' && (
+                <label className="threshold-label" htmlFor="warning-threshold">
+                  Warn at
+                  <input id="warning-threshold" inputMode="numeric" max={1_000} min={1} onBlur={handleThresholdBlur} onChange={handleThresholdChange} type="number" value={thresholdInput} />
+                  away
+                </label>
+              )}
             </div>
           </div>}
 
-          {!legacyRecoveryAvailable && <p className="precision-note" role="note">Daily leave overlap only. This view does not calculate partial-day hours or staffing capacity.</p>}
+          {!legacyRecoveryAvailable && <p className="precision-note" role="note">Daily leave overlap only. A blank cell does not confirm availability. This view does not calculate partial-day hours or staffing capacity.</p>}
           {!legacyRecoveryAvailable && <p className="refresh-note" aria-live="polite">{formatLastRefreshed(lastRefreshedAt)}</p>}
 
           {!legacyRecoveryAvailable && directoryStatus === 'loading' && <p className="status-message">Refreshing employee directory...</p>}
-          {!legacyRecoveryAvailable && calendarStatus === 'loading' && <p className="status-message">Loading team calendar...</p>}
+          {!legacyRecoveryAvailable && calendarStatus === 'loading' && <p className="status-message">Loading {mode === 'everyone' ? 'everyone' : 'team'} calendar...</p>}
           {!legacyRecoveryAvailable && calendarError && <p className="status-message status-message--error" role="alert">{calendarError}{calendarStatus === 'stale' ? ' Showing the last successful result.' : ''}</p>}
 
           {!legacyRecoveryAvailable && !workspaceReady && <section className="empty-state"><h3>Loading saved teams...</h3></section>}
-          {!legacyRecoveryAvailable && workspaceReady && !selectedGroup && (
+          {!legacyRecoveryAvailable && workspaceReady && mode === 'everyone' && (
+            <div className="overview-filters">
+              <label className="field-label" htmlFor="overview-search">
+                Search employees
+                <input id="overview-search" onChange={(event) => setOverviewSearch(event.target.value)} placeholder="Employee name" value={overviewSearch} />
+              </label>
+              <label className="field-label" htmlFor="overview-department">
+                Department
+                <select id="overview-department" onChange={(event) => setOverviewDepartment(event.target.value)} value={overviewDepartment}>
+                  <option value="">All departments</option>
+                  {distinctValues(employees, 'department').map((value) => <option key={value} value={value}>{value}</option>)}
+                </select>
+              </label>
+              <label className="field-label" htmlFor="overview-manager">
+                Manager
+                <select id="overview-manager" onChange={(event) => setOverviewManager(event.target.value)} value={overviewManager}>
+                  <option value="">All managers</option>
+                  {distinctValues(employees, 'manager').map((value) => <option key={value} value={value}>{value}</option>)}
+                </select>
+              </label>
+              <label className="field-label" htmlFor="overview-region">
+                Region
+                <select id="overview-region" onChange={(event) => setOverviewRegion(event.target.value)} value={overviewRegion}>
+                  <option value="">All regions</option>
+                  {distinctValues(employees, 'region').map((value) => <option key={value} value={value}>{value}</option>)}
+                </select>
+              </label>
+            </div>
+          )}
+          {!legacyRecoveryAvailable && workspaceReady && mode === 'teams' && !selectedGroup && (
             <section className="empty-state">
               <span aria-hidden="true" className="empty-mark">+</span>
               <h3>No team selected</h3>
@@ -1186,7 +1259,7 @@ export function Widget({ scope, legacyScope }: { scope: string; legacyScope?: st
               <button className="primary-button" onClick={(event) => openGroupEditor(event)} type="button">Create your first team</button>
             </section>
           )}
-          {!legacyRecoveryAvailable && workspaceReady && selectedGroup && selectedGroup.memberIds.length === 0 && (
+          {!legacyRecoveryAvailable && workspaceReady && mode === 'teams' && selectedGroup && selectedGroup.memberIds.length === 0 && (
             <section className="empty-state">
               <span aria-hidden="true" className="empty-mark">+</span>
               <h3>{selectedGroup.name} has no members</h3>
@@ -1194,18 +1267,25 @@ export function Widget({ scope, legacyScope }: { scope: string; legacyScope?: st
               <button className="primary-button" onClick={(event) => openGroupEditor(event, selectedGroup)} type="button">Add members</button>
             </section>
           )}
-          {!legacyRecoveryAvailable && workspaceReady && selectedGroup && selectedGroup.memberIds.length > 0 && displayedCalendar && (
+          {!legacyRecoveryAvailable && workspaceReady && mode === 'everyone' && directoryStatus === 'ready' && displayedCalendar && timelineMemberIds.length === 0 && (
+            <section className="empty-state"><h3>No employees to show</h3><p>No employees match the current filters.</p></section>
+          )}
+          {!legacyRecoveryAvailable && workspaceReady && displayedCalendar &&
+            (mode === 'teams' ? Boolean(selectedGroup && selectedGroup.memberIds.length > 0) : directoryStatus === 'ready' || employees.length > 0) && (
             <>
-              <section aria-label="Team summary" className="summary-strip">
+              {mode === 'teams' && <section aria-label="Team summary" className="summary-strip">
                 <div><span>Confirmed away</span><strong>{approvedPeople.size}</strong></div>
                 <div><span>Additional pending</span><strong>{pendingPeople.size}</strong></div>
                 <div><span>Warning days</span><strong>{warningDays.length}</strong></div>
-              </section>
-              {missingMemberIds.length > 0 && (
+              </section>}
+              {mode === 'teams' && missingMemberIds.length > 0 && (
                 <p className="warning-copy" role="status">{missingMemberIds.length} saved member{missingMemberIds.length === 1 ? '' : 's'} not found in the refreshed directory. Membership is preserved.</p>
               )}
+              {mode === 'everyone' && unknownOverviewIds.length > 0 && (
+                <p className="warning-copy" role="status">{unknownOverviewIds.length} calendar member{unknownOverviewIds.length === 1 ? '' : 's'} not found in the directory, including members with hidden pending leave. Metadata filters exclude these members.</p>
+              )}
               {renderTimeline()}
-              <section aria-labelledby="warning-days-title" className="warning-section">
+              {mode === 'teams' && <section aria-labelledby="warning-days-title" className="warning-section">
                 <div className="section-heading">
                   <div>
                     <p className="hbhr-kicker">Coverage watch</p>
@@ -1223,7 +1303,7 @@ export function Widget({ scope, legacyScope }: { scope: string; legacyScope?: st
                     })}
                   </ul>
                 )}
-              </section>
+              </section>}
               {holidayByDate.size > 0 && (
                 <section className="holiday-section" aria-labelledby="month-holidays-title">
                   <div className="section-heading">
@@ -1252,7 +1332,6 @@ export function Widget({ scope, legacyScope }: { scope: string; legacyScope?: st
             </>
           )}
         </div>
-      )}
 
       {renderGroupDialog()}
       {renderImportDialog()}

@@ -1,6 +1,6 @@
 # HBHR Team Leave
 
-Independent Chrome extension that adds team leave timelines and overlap summaries to [HBHR](https://app.hbhr.io/).
+Independent Chrome extension that adds an everyone leave overview, team timelines and overlap summaries to [HBHR][hbhr].
 
 Uses your existing session and permissions. Read-only: no HR writes or backend service. Teams and preferences stay in local extension storage. Requires Chrome 120 or newer and an authorized HBHR account.
 
@@ -10,9 +10,15 @@ If HBHR does not provide a verifiable company marker, or returns an unsupported/
 
 ## Documentation
 
-- [Documentation index](docs/index.md) — Architecture, reference and decisions.
-- [Installation and verification](docs/runbooks/installation.md) — Unpacked installation, unlisted store distribution and updates.
-- [Builds and versioning](docs/runbooks/builds.md) — Development checks, packaging and CI.
-- [Privacy notice](https://hbfernandes.github.io/hbhr-team-leave/store-assets/privacy.html) — Data handling, local storage and sharing.
+- [Documentation index][docs] — Architecture, reference and decisions.
+- [Installation and verification][installation] — Unpacked installation, unlisted store distribution and updates.
+- [Builds and versioning][builds] — Development checks, packaging and CI.
+- [Privacy notice][privacy] — Data handling, local storage and sharing.
 
 Not affiliated with or endorsed by HealthBoxHR.
+
+[hbhr]: https://app.hbhr.io/
+[docs]: docs/index.md
+[installation]: docs/runbooks/installation.md
+[builds]: docs/runbooks/builds.md
+[privacy]: https://hbfernandes.github.io/hbhr-team-leave/store-assets/privacy.html

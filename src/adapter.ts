@@ -403,7 +403,7 @@ function warningFor(kind: string): string {
   return `Ignored malformed ${kind} event.`;
 }
 
-export function parseCalendar(input: unknown, memberIds: string[]): CalendarResult {
+export function parseCalendar(input: unknown, memberIds: string[] | null): CalendarResult {
   if (!isRecord(input) || input.success !== true) {
     throw new AdapterError(
       isRecord(input) && input.success === false
@@ -418,7 +418,7 @@ export function parseCalendar(input: unknown, memberIds: string[]): CalendarResu
     throw new AdapterError('HBHR calendar events were missing.');
   }
 
-  const selected = new Set(
+  const selected = memberIds === null ? null : new Set(
     memberIds.filter((memberId): memberId is string => typeof memberId === 'string'),
   );
   const leaves: Leave[] = [];
@@ -464,7 +464,7 @@ export function parseCalendar(input: unknown, memberIds: string[]): CalendarResu
       !userId ||
       !id ||
       !label ||
-      !selected.has(userId) ||
+      (selected !== null && !selected.has(userId)) ||
       (status !== 'approved' && status !== 'pending')
     ) {
       if (!userId || !id || !label || (status !== 'approved' && status !== 'pending')) {
@@ -771,14 +771,25 @@ export async function fetchCalendar(
   if (ids.length === 0) {
     return { leaves: [], holidays: [], warnings: [] };
   }
+  return fetchCalendarRequest(month, ids, signal);
+}
 
+export async function fetchEveryoneCalendar(month: string, signal?: AbortSignal): Promise<CalendarResult> {
+  return fetchCalendarRequest(month, null, signal);
+}
+
+async function fetchCalendarRequest(
+  month: string,
+  ids: string[] | null,
+  signal?: AbortSignal,
+): Promise<CalendarResult> {
   const days = monthDays(month);
 
   const params = new URLSearchParams({
     first_day: calendarDate(days[0]),
     last_day: calendarDate(days[days.length - 1]),
   });
-  for (const id of ids) {
+  for (const id of ids ?? []) {
     params.append('user_id[]', id);
   }
 

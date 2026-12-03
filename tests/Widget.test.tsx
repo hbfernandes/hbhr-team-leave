@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import '@testing-library/jest-dom/vitest';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => ({
   exportGroups: vi.fn(),
   fetchCalendar: vi.fn(),
   fetchDirectory: vi.fn(),
+  fetchEveryoneCalendar: vi.fn(),
   inspectWorkspace: vi.fn(),
   loadWorkspace: vi.fn(),
   mergeGroups: vi.fn(),
@@ -26,6 +27,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock('../src/adapter', () => ({
   fetchCalendar: mocks.fetchCalendar,
   fetchDirectory: mocks.fetchDirectory,
+  fetchEveryoneCalendar: mocks.fetchEveryoneCalendar,
 }));
 
 vi.mock('../src/storage', () => ({
@@ -109,11 +111,16 @@ function setupMocks(initialWorkspace: Workspace = defaultWorkspace()): void {
   mocks.recoverLegacyWorkspace.mockResolvedValue({ status: 'source-missing' });
   mocks.fetchDirectory.mockResolvedValue(employees);
   mocks.fetchCalendar.mockImplementation((month: string) => Promise.resolve(resultForMonth(month)));
+  mocks.fetchEveryoneCalendar.mockImplementation((month: string) => Promise.resolve(resultForMonth(month)));
   mocks.saveWorkspace.mockResolvedValue(undefined);
   mocks.subscribeWorkspace.mockReturnValue(vi.fn());
   mocks.exportGroups.mockImplementation((currentScope: string, groups: Group[]) =>
     JSON.stringify({ version: 1, scope: currentScope, groups }),
   );
+}
+
+async function openTeams(): Promise<void> {
+  await userEvent.click(await screen.findByRole('button', { name: 'Teams' }));
 }
 
 describe('Widget', () => {
@@ -122,12 +129,91 @@ describe('Widget', () => {
     setupMocks();
   });
 
-  it('shows first-run empty state and does not request a calendar without a group', async () => {
+  it('opens the searchable everyone view without a team and keeps coverage watch in Teams', async () => {
+    const user = userEvent.setup();
     render(<Widget scope={scope} />);
-
+    expect(await screen.findByRole('grid', { name: /everyone leave timeline/i })).toBeVisible();
+    expect(screen.queryByText('Everyone shows data visible to your account. HBHR may return incomplete data. Counts reflect the filters.')).not.toBeInTheDocument();
+    expect(mocks.fetchEveryoneCalendar).toHaveBeenCalledWith(expect.any(String), expect.any(AbortSignal));
+    expect(screen.getByRole('rowheader', { name: 'Rowan Lake' })).toBeVisible();
+    expect(screen.queryByRole('heading', { name: 'Warning days' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('spinbutton', { name: /Warn at/ })).not.toBeInTheDocument();
+    expect(screen.queryByText('Confirmed away')).not.toBeInTheDocument();
+    expect(screen.queryByText('Additional pending')).not.toBeInTheDocument();
+    await user.type(screen.getByRole('textbox', { name: 'Search employees' }), 'avery');
+    expect(screen.getByRole('rowheader', { name: 'Avery Stone' })).toBeVisible();
+    expect(screen.queryByRole('rowheader', { name: 'Mira Vale' })).not.toBeInTheDocument();
+    expect(screen.getByRole('gridcell', { name: /-03: 1 confirmed, 0 pending$/ })).toBeVisible();
+    await openTeams();
     expect(await screen.findByRole('heading', { name: 'No team selected' })).toBeVisible();
     expect(screen.getByRole('button', { name: 'Create your first team' })).toBeVisible();
     expect(mocks.fetchCalendar).not.toHaveBeenCalled();
+  });
+
+  it('shows the view when an older workspace was saved as collapsed', async () => {
+    const workspace = workspaceWithGroup();
+    workspace.preferences.collapsed = true;
+    mocks.loadWorkspace.mockResolvedValue(workspace);
+    render(<Widget scope={scope} />);
+
+    expect(await screen.findByRole('grid', { name: /everyone leave timeline/i })).toBeVisible();
+    expect(screen.queryByRole('button', { name: /^(Collapse|Expand)$/ })).not.toBeInTheDocument();
+    expect(mocks.saveWorkspace).not.toHaveBeenCalled();
+  });
+
+  it('filters everyone totals and reports calendar members missing from the directory', async () => {
+    const user = userEvent.setup();
+    mocks.fetchEveryoneCalendar.mockImplementation((month: string) => {
+      const result = resultForMonth(month);
+      result.leaves.push({ ...result.leaves[0], id: 'unknown', userId: '4' });
+      return Promise.resolve(result);
+    });
+    render(<Widget scope={scope} />);
+    expect(await screen.findByText(/1 calendar member not found in the directory/)).toBeVisible();
+    expect(screen.getByRole('rowheader', { name: /Unknown employee \(4\)/ })).toBeVisible();
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Region' }), 'West');
+    expect(screen.getByRole('rowheader', { name: 'Mira Vale' })).toBeVisible();
+    expect(screen.queryByRole('rowheader', { name: 'Avery Stone' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('rowheader', { name: /Unknown employee/ })).not.toBeInTheDocument();
+    expect(screen.getByRole('gridcell', { name: /-03: 0 confirmed, 1 pending$/ })).toBeVisible();
+  });
+
+  it('does not show an empty everyone calendar as available when the directory fails', async () => {
+    mocks.fetchDirectory.mockRejectedValue(new Error('Directory unavailable'));
+    render(<Widget scope={scope} />);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Directory unavailable');
+    expect(screen.getByRole('alert')).toHaveTextContent('Everyone view needs the directory');
+    expect(screen.queryByRole('grid', { name: /everyone leave timeline/i })).not.toBeInTheDocument();
+  });
+
+  it('does not refetch everyone when another tab changes the saved team', async () => {
+    mocks.loadWorkspace.mockResolvedValue(workspaceWithGroup());
+    render(<Widget scope={scope} />);
+    await screen.findByRole('grid', { name: /everyone leave timeline/i });
+    expect(mocks.fetchEveryoneCalendar).toHaveBeenCalledTimes(1);
+    const subscription = mocks.subscribeWorkspace.mock.calls[0][1] as (workspace: Workspace) => void;
+    act(() => subscription(workspaceWithGroup(['3'])));
+    expect(mocks.fetchEveryoneCalendar).toHaveBeenCalledTimes(1);
+  });
+
+  it('aborts an obsolete everyone request when switching to the saved team', async () => {
+    let resolveEveryone: (result: CalendarResult) => void = () => undefined;
+    let everyoneSignal: AbortSignal | undefined;
+    mocks.fetchEveryoneCalendar.mockImplementation((_month: string, signal: AbortSignal) => {
+      everyoneSignal = signal;
+      return new Promise<CalendarResult>((resolve) => { resolveEveryone = resolve; });
+    });
+    mocks.loadWorkspace.mockResolvedValue(workspaceWithGroup());
+    render(<Widget scope={scope} />);
+    await waitFor(() => expect(everyoneSignal).toBeDefined());
+    await openTeams();
+    expect(everyoneSignal?.aborted).toBe(true);
+    expect(await screen.findByRole('grid', { name: /team leave timeline/i })).toBeVisible();
+    resolveEveryone({ leaves: [], holidays: [], warnings: [] });
+    expect(screen.getByRole('combobox', { name: 'Team' })).toHaveValue('engineering');
+    expect(within(screen.getByRole('region', { name: 'Team summary' })).getByText('Confirmed away')).toBeVisible();
+    expect(within(screen.getByRole('region', { name: 'Team summary' })).getByText('Additional pending')).toBeVisible();
+    expect(screen.getByRole('heading', { name: 'Warning days' })).toBeVisible();
   });
 
   it('hides legacy teams until explicit recovery confirmation', async () => {
@@ -145,10 +231,12 @@ describe('Widget', () => {
     render(<Widget legacyScope={legacyScope} scope={verifiedScope} />);
 
     expect(await screen.findByRole('heading', { name: 'Previous workspace found' })).toBeVisible();
+    expect(mocks.fetchEveryoneCalendar).not.toHaveBeenCalled();
     expect(screen.queryByRole('grid', { name: /team leave timeline/i })).not.toBeInTheDocument();
     expect(screen.queryByRole('option', { name: /^Engineering \(2\)$/ })).not.toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: 'Recover saved workspace' }));
+    await openTeams();
     expect(await screen.findByRole('grid', { name: /team leave timeline/i })).toBeVisible();
     expect(mocks.recoverLegacyWorkspace).toHaveBeenCalledWith(verifiedScope, legacyScope, true);
   });
@@ -166,6 +254,7 @@ describe('Widget', () => {
     expect(await screen.findByRole('heading', { name: 'Previous workspace found' })).toBeVisible();
     await user.click(screen.getByRole('button', { name: 'Start empty workspace' }));
 
+    await openTeams();
     expect(await screen.findByRole('heading', { name: 'No team selected' })).toBeVisible();
     expect(mocks.recoverLegacyWorkspace).not.toHaveBeenCalled();
   });
@@ -188,6 +277,7 @@ describe('Widget', () => {
     const today = new Date().toISOString().slice(0, 10);
     setupMocks(workspaceWithGroup());
     render(<Widget scope={scope} />);
+    await openTeams();
     const header = await screen.findByRole('columnheader', { name: new RegExp(`^${today}`) });
     expect(header).toHaveAttribute('aria-current', 'date');
     expect(header).toHaveClass('is-today');
@@ -205,6 +295,7 @@ describe('Widget', () => {
   it('searches employee names only while retaining separate metadata filters', async () => {
     const user = userEvent.setup();
     render(<Widget scope={scope} />);
+    await openTeams();
     await user.click(await screen.findByRole('button', { name: 'Create your first team' }));
     const dialog = await screen.findByRole('dialog', { name: 'Create team' });
     const search = within(dialog).getByLabelText('Search employees');
@@ -227,6 +318,7 @@ describe('Widget', () => {
     const user = userEvent.setup();
     mocks.loadWorkspace.mockResolvedValue(workspaceWithGroup(['3']));
     render(<Widget scope={scope} />);
+    await openTeams();
     await user.click(await screen.findByRole('button', { name: 'Manage teams' }));
     const dialog = await screen.findByRole('dialog', { name: 'Edit team' });
     const order = () => Array.from(dialog.querySelectorAll('.employee-option strong')).map((node) => node.textContent);
@@ -247,6 +339,7 @@ describe('Widget', () => {
     const user = userEvent.setup();
     render(<Widget scope={scope} />);
 
+    await openTeams();
     await user.click(await screen.findByRole('button', { name: 'Create your first team' }));
     const dialog = await screen.findByRole('dialog', { name: 'Create team' });
     await user.type(within(dialog).getByLabelText('Team name'), 'Platform');
@@ -271,6 +364,7 @@ describe('Widget', () => {
     mocks.loadWorkspace.mockResolvedValue(workspaceWithGroup());
     render(<Widget scope={scope} />);
 
+    await openTeams();
     expect(await screen.findByRole('grid', { name: /team leave timeline/i })).toBeVisible();
     expect(screen.getByLabelText(/Avery Stone, .*03: approved/)).toBeVisible();
     expect(screen.getByLabelText(/Mira Vale, .*03: available/)).toBeVisible();
@@ -297,6 +391,7 @@ describe('Widget', () => {
       ],
     }));
     render(<Widget scope={scope} />);
+    await openTeams();
     await screen.findByRole('grid', { name: /team leave timeline/i });
     const section = screen.getByRole('region', { name: /Holidays in/ });
     const dates = Array.from(section.querySelectorAll('time'));
@@ -321,6 +416,7 @@ describe('Widget', () => {
       return Promise.resolve(result);
     });
     render(<Widget scope={scope} />);
+    await openTeams();
     const approved = await screen.findByLabelText(/Avery Stone, .*03: approved/);
     expect(approved).toHaveAttribute('title', 'Holidays/Annual Leave');
     expect(approved.querySelector('.leave-block')).not.toHaveAttribute('title');
@@ -334,6 +430,7 @@ describe('Widget', () => {
 
     render(<Widget scope={scope} />);
 
+    await openTeams();
     expect(await screen.findByText(/2 saved members not found/)).toBeVisible();
     expect(screen.getByText(/Directory unavailable/)).toBeVisible();
     expect(screen.getByText(/Unknown employee \(missing-id\)/)).toBeVisible();
@@ -346,6 +443,7 @@ describe('Widget', () => {
     vi.spyOn(window, 'confirm').mockReturnValue(false);
     render(<Widget scope={scope} />);
 
+    await openTeams();
     await user.click(await screen.findByRole('button', { name: 'Manage teams' }));
     const dialog = await screen.findByRole('dialog', { name: 'Edit team' });
     const nameInput = within(dialog).getByLabelText('Team name');
@@ -376,6 +474,7 @@ describe('Widget', () => {
     mocks.loadWorkspace.mockResolvedValue(workspaceWithGroup());
     render(<Widget scope={scope} />);
 
+    await openTeams();
     await waitFor(() => expect(requests).toHaveLength(1));
     await user.click(screen.getByRole('button', { name: 'Next month' }));
     await waitFor(() => expect(requests).toHaveLength(2));
@@ -396,6 +495,7 @@ describe('Widget', () => {
     mocks.mergeGroups.mockReturnValue(workspaceWithGroup().groups);
     render(<Widget scope={scope} />);
 
+    await openTeams();
     await user.click(await screen.findByRole('button', { name: 'Manage teams' }));
     await user.click(screen.getByRole('button', { name: 'Import teams' }));
     const dialog = await screen.findByRole('dialog', { name: 'Import teams' });

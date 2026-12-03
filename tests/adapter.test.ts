@@ -4,6 +4,7 @@ import {
   fetchAccountIdentity,
   fetchCalendar,
   fetchDirectory,
+  fetchEveryoneCalendar,
   parseAccountProfile,
   parseCalendar,
   parseDirectory,
@@ -407,7 +408,22 @@ describe('adapter requests', () => {
       holidays: [],
       warnings: [],
     });
+
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('requests an unfiltered calendar and retains leave for multiple people', async () => {
+    fetchMock.mockResolvedValue(response(JSON.stringify({
+      success: true,
+      calendar_data: [calendarEvent({ user_id: 123 }), calendarEvent({ id: 11, user_id: 999 })],
+    }), 200, { 'content-type': 'application/json' }));
+
+    const result = await fetchEveryoneCalendar('2026-10');
+    expect(result.leaves.map((leave) => leave.userId)).toEqual(['123', '999']);
+    const url = new URL(fetchMock.mock.calls[0]?.[0] as string, 'https://hbhr.invalid');
+    expect(url.searchParams.getAll('user_id[]')).toEqual([]);
+    expect(url.searchParams.get('first_day')).toBe('Thu Oct 01 2026');
+    expect(url.searchParams.get('last_day')).toBe('Sat Oct 31 2026');
   });
 
   it('builds inclusive range and repeated user_id[] query parameters', async () => {

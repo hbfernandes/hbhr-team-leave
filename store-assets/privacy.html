@@ -13,8 +13,8 @@
 </head>
 <body><main>
   <h1>HBHR Team Leave Privacy Policy</h1>
-  <p class="date">Effective date: 8 October 2026</p>
-  <p>HBHR Team Leave is an independent browser extension that displays leave overlap for teams you define in your HBHR dashboard. It is not an official HealthBoxHR product. An existing HBHR account is required.</p>
+  <p class="date">Effective date: 3 December 2026</p>
+  <p>HBHR Team Leave is an independent browser extension that displays an everyone leave overview and leave overlap for teams you define in your HBHR dashboard. It is not an official HealthBoxHR product. An existing HBHR account is required.</p>
 
   <h2>Data used by the extension</h2>
   <ul>
@@ -30,7 +30,7 @@
   <p>Team definitions, preferences and account-scoping identifiers are saved using Chrome's local extension storage, not Chrome Sync. They remain until you delete or replace teams, remove the extension, or clear the relevant browser profile data. Separate Chrome profiles and installations have separate storage.</p>
 
   <h2>Network access and credentials</h2>
-  <p>The extension makes read-only requests to <a href="https://app.hbhr.io/">app.hbhr.io</a> for the authenticated profile, employee directory and calendar, using your existing HBHR session. The profile request is a same-origin <code>GET /user/settings/profile</code> with an HTML response and no-store cache preference. HBHR receives these requests and applies its own access controls and privacy practices.</p>
+  <p>The extension makes read-only requests to <a href="https://app.hbhr.io/">app.hbhr.io</a> for the authenticated profile, employee directory and calendar, using your existing HBHR session. Everyone mode requests the calendar without employee ID filters and can receive leave data for everyone visible to your account. Teams mode requests the selected team members. The profile request is a same-origin <code>GET /user/settings/profile</code> with an HTML response and no-store cache preference. HBHR receives these requests and applies its own access controls and privacy practices.</p>
   <p>The extension does not ask for your password, read cookie values, or copy authentication tokens. A password-change form in the profile is not used as a login test. Chrome may attach existing session cookies to requests to HBHR. The extension has no developer-operated data collection server, analytics, advertising or telemetry. It does not transmit HR data to the publisher or sell it.</p>
 
   <h2>Importing and exporting teams</h2>

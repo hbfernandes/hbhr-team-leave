@@ -332,6 +332,7 @@ async function openHome(page: Page, route = '/home'): Promise<void> {
 
 async function createTeam(page: Page, name = 'Platform', memberPattern: RegExp = /Ada Lovelace|Lin Turing/): Promise<void> {
   const root = widget(page);
+  await root.getByRole('button', { name: 'Teams', exact: true }).click();
   await root.getByRole('button', { name: 'Create your first team' }).click();
   const dialog = root.getByRole('dialog', { name: 'Create team' });
   await dialog.getByLabel('Team name').fill(name);
@@ -513,6 +514,7 @@ test('recovers a legacy workspace only after explicit acceptance', async ({ page
   await expect(widget(page).getByRole('heading', { name: 'Previous workspace found' })).toBeVisible();
   await expect(widget(page).getByRole('option', { name: 'Legacy Platform (2)', exact: true })).toHaveCount(0);
   await widget(page).getByRole('button', { name: 'Recover saved workspace' }).click();
+  await widget(page).getByRole('button', { name: 'Teams', exact: true }).click();
   await expect(widget(page).getByRole('option', { name: 'Legacy Platform (2)', exact: true })).toHaveCount(1);
 });
 
@@ -523,6 +525,7 @@ test('keeps legacy workspace separate when recovery is refused', async ({ page }
 
   await expect(widget(page).getByRole('heading', { name: 'Previous workspace found' })).toBeVisible();
   await widget(page).getByRole('button', { name: 'Start empty workspace' }).click();
+  await widget(page).getByRole('button', { name: 'Teams', exact: true }).click();
   await expect(widget(page).getByRole('heading', { name: 'No team selected' })).toBeVisible();
   await expect(widget(page).getByRole('option', { name: 'Legacy Platform (2)', exact: true })).toHaveCount(0);
 });
@@ -649,8 +652,28 @@ test('opens automatically from the authenticated profile and persists groups aft
   await createTeam(page, 'Platform');
   await page.reload({ waitUntil: 'domcontentloaded' });
   await expect(page).toHaveURL(/#hbhr-team-leave$/);
+  await widget(page).getByRole('button', { name: 'Teams', exact: true }).click();
   await expect(page.locator(HOST_SELECTOR).getByRole('combobox', { name: 'Team' })).toHaveValue(/group-/);
   await expect(page.locator(HOST_SELECTOR).getByRole('grid', { name: /team leave timeline/i })).toBeVisible();
+});
+
+test('opens the everyone overview with an unfiltered calendar and filters the roster', async ({ page }) => {
+  const fixture = await installFixtures(page);
+  await openHome(page);
+  const root = widget(page);
+  await expect(root.getByRole('button', { name: 'Everyone' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(root.getByRole('grid', { name: /everyone leave timeline/i })).toBeVisible();
+  await expect.poll(() => fixture.calendarRequests.length).toBeGreaterThan(0);
+  expect(fixture.calendarRequests.at(-1)?.searchParams.getAll('user_id[]')).toEqual([]);
+  await expect(root.getByRole('rowheader', { name: 'Ada Lovelace' })).toBeVisible();
+  await expect(root.getByRole('rowheader', { name: 'Lin Turing' })).toBeVisible();
+  await expect(root.getByRole('heading', { name: 'Warning days' })).toHaveCount(0);
+  await expect(root.getByText('Confirmed away', { exact: true })).toHaveCount(0);
+  await expect(root.getByText('Additional pending', { exact: true })).toHaveCount(0);
+  await expect(root.getByRole('rowheader', { name: 'Daily summary' })).toBeVisible();
+  await root.getByRole('textbox', { name: 'Search employees' }).fill('Ada');
+  await expect(root.getByRole('rowheader', { name: 'Ada Lovelace' })).toBeVisible();
+  await expect(root.getByRole('rowheader', { name: 'Lin Turing' })).toHaveCount(0);
 });
 
 test('creates real groups, requests selected members, and persists them after reload', async ({ page }) => {
@@ -671,6 +694,7 @@ test('creates real groups, requests selected members, and persists them after re
 
   await page.reload({ waitUntil: 'domcontentloaded' });
   await expect(page).toHaveURL(/#hbhr-team-leave$/);
+  await widget(page).getByRole('button', { name: 'Teams', exact: true }).click();
   await expect(widget(page).getByRole('combobox', { name: 'Team' })).toHaveValue(selectedTeamId);
   await expect(widget(page).getByRole('combobox', { name: 'Team' })).toContainText('Platform (2)');
   await expect(widget(page).getByRole('grid', { name: /team leave timeline/i })).toBeVisible();
@@ -752,19 +776,23 @@ test('remounts once after dashboard replacement and isolates company and account
     dashboard.replaceWith(replacement);
   });
   await expectStandaloneWidget(page);
+  await widget(page).getByRole('button', { name: 'Teams', exact: true }).click();
   await expect(widget(page).getByRole('grid', { name: /team leave timeline/i })).toBeVisible();
   await expect(page.locator('#user-calendar')).toHaveText('Replacement native calendar.');
 
   await switchAccount(page, fixture, '202', '501');
+  await widget(page).getByRole('button', { name: 'Teams', exact: true }).click();
   await expect(widget(page).getByRole('heading', { name: 'No team selected' })).toBeVisible();
   await expect(widget(page).getByRole('combobox', { name: 'Team' })).toHaveValue('');
   await expect(widget(page).getByRole('option', { name: 'Account 101 (2)' })).toHaveCount(0);
   await expectStandaloneWidget(page);
 
   await switchAccount(page, fixture, '101', '502');
+  await widget(page).getByRole('button', { name: 'Teams', exact: true }).click();
   await expect(widget(page).getByRole('heading', { name: 'No team selected' })).toBeVisible();
 
   await switchAccount(page, fixture, '101', '501');
+  await widget(page).getByRole('button', { name: 'Teams', exact: true }).click();
   await expect(widget(page).getByRole('grid', { name: /team leave timeline/i })).toBeVisible();
   await expect(widget(page).getByRole('combobox', { name: 'Team' })).toContainText('Account 101 (2)');
   await expectStandaloneWidget(page);
@@ -797,6 +825,7 @@ test('uses sibling-page typography, navy actions and compact native spacing', as
   await installFixtures(page);
   await openHome(page);
   const root = widget(page);
+  await root.getByRole('button', { name: 'Teams', exact: true }).click();
   expect(await root.evaluate(e => getComputedStyle(e).fontFamily)).toBe('Poppins, sans-serif');
   expect(await root.evaluate(e => getComputedStyle(e).fontSize)).toBe('13px');
   const title = root.getByRole('heading', { name: 'Team Leave', exact: true });
@@ -814,6 +843,7 @@ test('uses sibling-page typography, navy actions and compact native spacing', as
 test('aligns team dropdown with header actions rather than its label', async ({ page }) => {
   await installFixtures(page);
   await openHome(page);
+  await widget(page).getByRole('button', { name: 'Teams', exact: true }).click();
   const controls = widget(page).locator('.widget-controls');
   await expect(controls.getByText('Team', { exact: true })).toHaveCount(0);
   await expect(controls.getByRole('combobox', { name: 'Team' })).toHaveAccessibleName('Team');
@@ -824,6 +854,27 @@ test('aligns team dropdown with header actions rather than its label', async ({ 
     expect(box).not.toBeNull();
     expect(Math.abs(box!.y - selector!.y)).toBeLessThan(1);
     expect(Math.abs(box!.height - selector!.height)).toBeLessThan(1);
+  }
+});
+
+test('places the view selector directly before Refresh in both modes and narrow layouts', async ({ page }) => {
+  await installFixtures(page);
+  await openHome(page);
+  const root = widget(page);
+  const selector = root.getByRole('group', { name: 'Leave view' });
+  const refresh = root.getByRole('button', { name: 'Refresh team leave' });
+
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    for (const mode of ['Everyone', 'Teams']) {
+      await root.getByRole('button', { name: mode, exact: true }).click();
+      const selectorBox = await selector.boundingBox();
+      const refreshBox = await refresh.boundingBox();
+      expect(selectorBox).not.toBeNull();
+      expect(refreshBox).not.toBeNull();
+      expect(Math.abs(selectorBox!.y - refreshBox!.y)).toBeLessThan(1);
+      expect(refreshBox!.x - (selectorBox!.x + selectorBox!.width)).toBeCloseTo(8, 0);
+    }
   }
 });
 
@@ -859,4 +910,50 @@ test('outlines the whole current-day column in light and dark themes', async ({ 
   await expect.poll(() => header.evaluate(e => getComputedStyle(e, '::after').borderLeftColor)).toBe('rgb(251, 191, 36)');
   await root.getByRole('button', { name: 'Next month' }).click();
   await expect(highlighted).toHaveCount(0);
+});
+
+test('keeps the current-day outline behind sticky employee names while scrolling', async ({ page }) => {
+  await installFixtures(page);
+  await openHome(page);
+  const timeline = widget(page).locator('.timeline');
+  await expect(timeline).toBeVisible();
+
+  const results = await timeline.evaluate((element) => {
+    const shell = element.parentElement;
+    const root = element.getRootNode();
+    if (!shell || !(root instanceof ShadowRoot)) throw new Error('Timeline shell is unavailable.');
+    const style = document.createElement('style');
+    style.textContent = '.timeline .is-today::after { pointer-events: auto !important; }';
+    root.appendChild(style);
+    try {
+      const rows = [
+        element.querySelector('.timeline__row--header'),
+        element.querySelector('.timeline__row:not(.timeline__row--header)'),
+        element.querySelector('.timeline__row--summary'),
+      ];
+      shell.scrollLeft = 8;
+      return rows.map((row) => {
+        const name = row?.querySelector('.timeline__name');
+        const cell = row?.children[1];
+        if (!(name instanceof HTMLElement) || !(cell instanceof HTMLElement)) throw new Error('Timeline row is incomplete.');
+        cell.classList.add('is-today');
+        const nameRect = name.getBoundingClientRect();
+        const cellRect = cell.getBoundingClientRect();
+        const pointX = cellRect.left + 1;
+        const pointY = (nameRect.top + nameRect.bottom) / 2;
+        const topmost = root.elementFromPoint(pointX, pointY);
+        return {
+          overlaps: pointX > nameRect.left && pointX < nameRect.right,
+          nameOnTop: topmost !== null && name.contains(topmost),
+        };
+      });
+    } finally {
+      style.remove();
+    }
+  });
+  expect(results).toEqual([
+    { overlaps: true, nameOnTop: true },
+    { overlaps: true, nameOnTop: true },
+    { overlaps: true, nameOnTop: true },
+  ]);
 });
