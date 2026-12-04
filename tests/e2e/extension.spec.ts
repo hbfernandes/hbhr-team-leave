@@ -47,6 +47,7 @@ interface FixtureOptions {
   headerVariant?: HeaderVariant;
   hostileName?: string;
   profileMode?: ProfileMode;
+  syntheticEmployees?: number;
 }
 
 interface FixtureController {
@@ -135,10 +136,13 @@ function profileFixture(accountId: string, companyId: string, includeCompany = t
 </html>`;
 }
 
-function directoryFixture(hostileName?: string, headerVariant: HeaderVariant = 'both'): string {
+function directoryFixture(hostileName?: string, headerVariant: HeaderVariant = 'both', syntheticEmployees = 0): string {
   const employees = [
     ['201', hostileName ?? 'Ada Lovelace', 'Platform', 'Grace Hopper', 'East'],
     ['202', 'Lin Turing', 'Platform', 'Grace Hopper', 'West'],
+    ...Array.from({ length: syntheticEmployees }, (_, index) => [
+      String(1000 + index), `Employee ${index + 1}`, 'Platform', 'Grace Hopper', 'East',
+    ]),
   ];
   const rows = employees
     .map(
@@ -260,13 +264,14 @@ async function installFixtures(page: Page, options: FixtureOptions = {}): Promis
         await fulfill(route, JSON.stringify({ error: 'expired' }), 'application/json', 401);
         return;
       }
-      await fulfill(route, calendarFixture(CURRENT_MONTH), 'application/json');
+      const month = new Date(`${url.searchParams.get('first_day')} 12:00:00 GMT`).toISOString().slice(0, 7);
+      await fulfill(route, calendarFixture(month), 'application/json');
       return;
     }
 
     if (url.pathname === '/people-directory') {
       directoryRequests.push(url);
-      await fulfill(route, directoryFixture(options.hostileName, options.headerVariant), 'text/html');
+      await fulfill(route, directoryFixture(options.hostileName, options.headerVariant, options.syntheticEmployees), 'text/html');
       return;
     }
 
@@ -676,6 +681,229 @@ test('opens the everyone overview with an unfiltered calendar and filters the ro
   await expect(root.getByRole('rowheader', { name: 'Lin Turing' })).toHaveCount(0);
 });
 
+test('navigates the period views and keeps the year drill-down in Teams', async ({ page }) => {
+  const fixture = await installFixtures(page);
+  await openHome(page);
+  const root = widget(page);
+  await expect(root.getByRole('grid', { name: /everyone leave timeline/i })).toBeVisible();
+  await root.getByRole('button', { name: '3 months', exact: true }).click();
+  await expect(root.locator('.timeline__month-group')).toHaveCount(3);
+  const shell = root.getByRole('region', { name: 'Leave timeline scroll area' });
+  expect(await shell.evaluate((element) => element.scrollWidth > element.clientWidth)).toBe(true);
+  await shell.evaluate((element) => { element.scrollLeft = 300; });
+  const sticky = await root.locator('.timeline__row--header .timeline__name').evaluate((element) => {
+    const shellElement = element.closest('.timeline-shell');
+    if (!shellElement) throw new Error('Timeline shell is unavailable.');
+    return Math.abs(element.getBoundingClientRect().left - shellElement.getBoundingClientRect().left);
+  });
+  expect(sticky).toBeLessThan(3);
+  await root.getByRole('button', { name: 'Month', exact: true }).click();
+  await expect(root.getByRole('grid', { name: /everyone leave timeline/i })).toBeVisible();
+  await createTeam(page);
+  const previousRequests = fixture.calendarRequests.length;
+  await root.getByRole('button', { name: 'Year', exact: true }).click();
+  await expect(root.getByRole('button', { name: /Show January/ })).toBeVisible();
+  await expect.poll(() => fixture.calendarRequests.length).toBe(previousRequests + 12);
+  expect(fixture.calendarRequests.slice(previousRequests).every((url) =>
+    url.searchParams.getAll('user_id[]').join() === '201,202')).toBe(true);
+  const year = CURRENT_MONTH.slice(0, 4);
+  const januaryHeader = root.getByRole('button', { name: `Show January ${year}` }).locator('..');
+  await expect(januaryHeader).not.toHaveAttribute('title');
+  await expect(januaryHeader.locator('span:not(.sr-only)')).toHaveCount(0);
+  const januaryLeave = root.getByRole('img', { name: `Ada Lovelace, ${year}-01-03: Holidays/Annual Leave (approved)` });
+  await expect(januaryLeave).toBeVisible();
+  const geometry = await januaryLeave.evaluate((element) => {
+    const header = element.closest('.timeline')?.querySelector('.timeline__year-month');
+    if (!header) throw new Error('Year month header is unavailable.');
+    return {
+      offset: element.getBoundingClientRect().left - header.getBoundingClientRect().left,
+      width: element.getBoundingClientRect().width,
+    };
+  });
+  expect(geometry.offset).toBeCloseTo(20, 0);
+  expect(geometry.width).toBeCloseTo(10, 0);
+  await januaryLeave.hover();
+  await expect(januaryLeave.locator('.timeline__tooltip')).toBeVisible();
+  await expect(januaryLeave.locator('.timeline__tooltip')).toHaveText(`${year}-01-03: Holidays/Annual Leave (approved)`);
+  await januaryLeave.focus();
+  await page.keyboard.press('Tab');
+  const februaryLeave = root.getByRole('img', { name: `Ada Lovelace, ${year}-02-03: Holidays/Annual Leave (approved)` });
+  await expect(februaryLeave).toBeFocused();
+  await expect(februaryLeave.locator('.timeline__tooltip')).toBeVisible();
+  await expect(februaryLeave.locator('..')).toHaveCSS('z-index', '3');
+  async function expectNameAboveTrack(): Promise<void> {
+    const layering = await root.getByRole('rowheader', { name: 'Ada Lovelace' }).evaluate((name) => {
+      const track = name.parentElement?.querySelector('.timeline__year-track');
+      const shadow = name.getRootNode();
+      if (!track || !(shadow instanceof ShadowRoot)) throw new Error('Year timeline is unavailable.');
+      const nameRect = name.getBoundingClientRect();
+      const trackRect = track.getBoundingClientRect();
+      const x = nameRect.right - 10;
+      const y = (nameRect.top + nameRect.bottom) / 2;
+      const topmost = shadow.elementFromPoint(x, y);
+      return {
+        overlaps: trackRect.left < x && trackRect.right > x,
+        nameOnTop: topmost !== null && name.contains(topmost),
+      };
+    });
+    expect(layering).toEqual({ overlaps: true, nameOnTop: true });
+  }
+  await shell.evaluate((element) => { element.scrollLeft = 150; });
+  await expectNameAboveTrack();
+  await expect.poll(() => februaryLeave.evaluate((element) => {
+    const tooltip = element.querySelector('.timeline__tooltip');
+    if (!tooltip) throw new Error('Year tooltip is unavailable.');
+    return tooltip.getBoundingClientRect().left - element.getBoundingClientRect().left;
+  })).toBeCloseTo(0, 0);
+  const tooltipLeft = await februaryLeave.locator('.timeline__tooltip').evaluate((element) => element.getBoundingClientRect().left);
+  await shell.evaluate((element) => { element.scrollLeft += 30; });
+  await expect.poll(() => februaryLeave.locator('.timeline__tooltip').evaluate((element) => element.getBoundingClientRect().left))
+    .toBeCloseTo(tooltipLeft - 30, 0);
+  await februaryLeave.evaluate((element) => {
+    if (!(element instanceof HTMLElement)) throw new Error('Year leave bar is unavailable.');
+    element.blur();
+  });
+  const juneLeave = root.getByRole('img', { name: `Ada Lovelace, ${year}-06-03: Holidays/Annual Leave (approved)` });
+  await juneLeave.evaluate((element) => {
+    const scrollArea = element.closest('.timeline-shell');
+    if (!scrollArea) throw new Error('Timeline shell is unavailable.');
+    scrollArea.scrollLeft += element.getBoundingClientRect().right - scrollArea.getBoundingClientRect().right + 12;
+  });
+  await juneLeave.hover();
+  await expect(juneLeave.locator('..')).toHaveCSS('z-index', '3');
+  await expectNameAboveTrack();
+  const tooltipBounds = await juneLeave.evaluate((element) => {
+    const tooltip = element.querySelector('.timeline__tooltip');
+    const scrollArea = element.closest('.timeline-shell');
+    const name = element.closest('.timeline__row')?.querySelector('.timeline__name');
+    if (!tooltip || !scrollArea || !name) throw new Error('Year tooltip layout is unavailable.');
+    return {
+      left: tooltip.getBoundingClientRect().left,
+      right: tooltip.getBoundingClientRect().right,
+      visibleLeft: name.getBoundingClientRect().right,
+      visibleRight: scrollArea.getBoundingClientRect().right,
+    };
+  });
+  expect(tooltipBounds.left).toBeGreaterThanOrEqual(tooltipBounds.visibleLeft);
+  expect(tooltipBounds.right).toBeLessThanOrEqual(tooltipBounds.visibleRight);
+  expect((await new AxeBuilder({ page }).exclude('#native-host-fixture').analyze()).violations).toEqual([]);
+  await root.getByRole('button', { name: `Show January ${year}` }).click();
+  await expect(root.getByRole('grid', { name: `January ${year} team leave timeline` })).toBeVisible();
+});
+
+test('shows consistent daily tooltips in each period and both modes', async ({ page }) => {
+  await installFixtures(page);
+  await page.clock.setFixedTime(new Date(`${CURRENT_MONTH}-03T12:00:00Z`));
+  await openHome(page);
+  const root = widget(page);
+  const holidayHeader = root.getByRole('columnheader', { name: `${CURRENT_MONTH}-04, holiday: Founders Day` });
+  await holidayHeader.hover();
+  await expect(holidayHeader.locator('.timeline__tooltip')).toBeVisible();
+  await expect(holidayHeader.locator('.timeline__tooltip')).toContainText('Public holiday: Founders Day');
+  await holidayHeader.focus();
+  await page.keyboard.press('Tab');
+  const leave = root.getByRole('gridcell', { name: `Ada Lovelace, ${CURRENT_MONTH}-03: approved, Holidays/Annual Leave` });
+  await expect(leave).toBeFocused();
+  await expect(leave.locator('.timeline__tooltip')).toBeVisible();
+  await expect(leave.locator('.timeline__tooltip')).toHaveText(`${CURRENT_MONTH}-03: Holidays/Annual Leave (approved)`);
+
+  const summary = root.getByRole('gridcell', { name: `${CURRENT_MONTH}-03: 1 confirmed, 1 additional pending` });
+  await summary.focus();
+  await page.keyboard.press('Tab');
+  const holidaySummary = root.getByRole('gridcell', { name: `${CURRENT_MONTH}-04: 0 confirmed, 0 additional pending, public holiday: Founders Day` });
+  await expect(holidaySummary).toBeFocused();
+  await expect(holidaySummary.locator('.timeline__tooltip')).toBeVisible();
+  await expect(holidaySummary.locator('.timeline__tooltip')).toContainText('H: Founders Day (public holiday, not leave)');
+  await expect(summary.locator('.timeline__tooltip')).toContainText('1 additional pending requests');
+  expect((await new AxeBuilder({ page }).exclude('#native-host-fixture').analyze()).violations).toEqual([]);
+
+  const search = root.getByRole('textbox', { name: 'Search employees' });
+  await search.fill('No matching employee');
+  const emptySummary = root.getByRole('gridcell', { name: `${CURRENT_MONTH}-04: 0 confirmed, 0 additional pending, public holiday: Founders Day` });
+  await emptySummary.hover();
+  const verticalBounds = await emptySummary.evaluate((element) => {
+    const tooltip = element.querySelector('.timeline__tooltip');
+    const shell = element.closest('.timeline-shell');
+    if (!tooltip || !shell) throw new Error('Timeline tooltip is unavailable.');
+    return {
+      top: tooltip.getBoundingClientRect().top,
+      bottom: tooltip.getBoundingClientRect().bottom,
+      shellTop: shell.getBoundingClientRect().top,
+      shellBottom: shell.getBoundingClientRect().bottom,
+    };
+  });
+  expect(verticalBounds.bottom - verticalBounds.top).toBeLessThanOrEqual(verticalBounds.shellBottom - verticalBounds.shellTop);
+  expect(verticalBounds.top).toBeGreaterThanOrEqual(verticalBounds.shellTop);
+  expect(verticalBounds.bottom).toBeLessThanOrEqual(verticalBounds.shellBottom);
+  await search.clear();
+  await createTeam(page);
+  for (const period of ['Week', '3 months']) {
+    await root.getByRole('button', { name: period, exact: true }).click();
+    const teamLeave = root.getByRole('gridcell', { name: `Ada Lovelace, ${CURRENT_MONTH}-03: approved, Holidays/Annual Leave` });
+    await expect(teamLeave).toBeVisible();
+    await teamLeave.hover();
+    await expect(teamLeave.locator('.timeline__tooltip')).toBeVisible();
+    await expect(teamLeave.locator('.timeline__tooltip')).toHaveText(`${CURRENT_MONTH}-03: Holidays/Annual Leave (approved)`);
+    const teamSummary = root.getByRole('gridcell', { name: `${CURRENT_MONTH}-03: 1 confirmed, 1 additional pending` });
+    await teamSummary.hover();
+    await expect(teamSummary.locator('.timeline__tooltip')).toBeVisible();
+    await expect(teamSummary.locator('.timeline__tooltip')).toContainText('1 additional pending requests');
+  }
+  expect((await new AxeBuilder({ page }).exclude('#native-host-fixture').analyze()).violations).toEqual([]);
+});
+
+test('keeps long holiday tooltips visible outside a short timeline', async ({ page }) => {
+  await installFixtures(page);
+  await page.route('https://app.hbhr.io/home/get-calendar*', async (route) => {
+    await fulfill(route, {
+      success: true,
+      calendar_data: Array.from({ length: 10 }, (_, index) => ({
+        type: 'public-holiday',
+        start: `${CURRENT_MONTH}-04`,
+        end: `${CURRENT_MONTH}-04`,
+        only_text: `Synthetic holiday with a long description ${index + 1}`,
+      })),
+    }, 'application/json');
+  });
+  await openHome(page);
+  const root = widget(page);
+  await root.getByRole('textbox', { name: 'Search employees' }).fill('No matching employee');
+  const summary = root.getByRole('gridcell', { name: new RegExp(`^${CURRENT_MONTH}-04: 0 confirmed, 0 additional pending, public holiday:`) });
+  await summary.hover();
+  const visibility = await summary.evaluate((element) => {
+    const tooltip = element.querySelector<HTMLElement>('.timeline__tooltip');
+    const shell = element.closest('.timeline-shell');
+    const shadow = element.getRootNode();
+    if (!tooltip || !shell || !(shadow instanceof ShadowRoot)) throw new Error('Timeline tooltip is unavailable.');
+    const tooltipRect = tooltip.getBoundingClientRect();
+    const shellRect = shell.getBoundingClientRect();
+    tooltip.style.pointerEvents = 'auto';
+    try {
+      const topmost = shadow.elementFromPoint(tooltipRect.left + 5, shellRect.top - 5);
+      return {
+        extendsAboveShell: tooltipRect.top < shellRect.top - 5,
+        visibleAboveShell: topmost !== null && tooltip.contains(topmost),
+        withinViewport: tooltipRect.top >= 0 && tooltipRect.bottom <= window.innerHeight,
+      };
+    } finally {
+      tooltip.style.pointerEvents = '';
+    }
+  });
+  expect(visibility).toEqual({ extendsAboveShell: true, visibleAboveShell: true, withinViewport: true });
+});
+
+test('keeps the year timeline sparse for a larger roster', async ({ page }) => {
+  await installFixtures(page, { syntheticEmployees: 500 });
+  await openHome(page);
+  const root = widget(page);
+  await expect(root.getByRole('rowheader', { name: 'Employee 500' })).toBeVisible();
+  await root.getByRole('button', { name: 'Year', exact: true }).click();
+  await expect(root.getByRole('gridcell', { name: /Employee 500, .* leave periods/ })).toBeAttached();
+  const timeline = root.getByRole('grid', { name: /everyone leave timeline/i });
+  expect(await timeline.getByRole('gridcell').count()).toBe(502);
+  expect(await timeline.locator('*').count()).toBeLessThan(4000);
+});
+
 test('creates real groups, requests selected members, and persists them after reload', async ({ page }) => {
   const fixture = await installFixtures(page);
   await openHome(page);
@@ -708,19 +936,21 @@ test('renders monthly leave counts, keeps pending disjoint, and shows warnings',
   const root = widget(page);
   await expect(root.getByLabel(new RegExp(`Ada Lovelace, ${CURRENT_MONTH}-03: approved`))).toBeVisible();
   await expect(root.getByLabel(new RegExp(`Lin Turing, ${CURRENT_MONTH}-${String(daysInMonth(CURRENT_MONTH)).padStart(2, '0')}: available`))).toBeVisible();
-  await expect(root.getByText('Founders Day')).toBeVisible();
+  await expect(root.getByText('Founders Day', { exact: true })).toBeVisible();
   const holidays = root.getByRole('region', { name: /Holidays in/ });
   await expect(holidays.locator('time')).toHaveAttribute('datetime', `${CURRENT_MONTH}-04`);
-  const summaryCell = root.getByRole('gridcell', { name: `${CURRENT_MONTH}-03: 1 confirmed, 1 pending`, exact: true });
+  const summaryCell = root.getByRole('gridcell', { name: `${CURRENT_MONTH}-03: 1 confirmed, 1 additional pending`, exact: true });
   await summaryCell.hover();
-  await expect(summaryCell).toHaveAttribute('title', /\n1 approved leave\n1 additional pending requests$/);
+  await expect(summaryCell.locator('.timeline__tooltip')).toBeVisible();
+  await expect(summaryCell.locator('.timeline__tooltip')).toContainText('1 approved leave');
+  await expect(summaryCell.locator('.timeline__tooltip')).toContainText('1 additional pending requests');
   await expect(summaryCell).toHaveCSS('cursor', 'help');
-  const approvedCell = root.getByLabel(`Ada Lovelace, ${CURRENT_MONTH}-03: approved`, { exact: true });
+  const approvedCell = root.getByLabel(`Ada Lovelace, ${CURRENT_MONTH}-03: approved, Holidays/Annual Leave`, { exact: true });
   await approvedCell.hover();
   await expect(approvedCell).toHaveCSS('cursor', 'help');
-  await expect(approvedCell).toHaveAttribute('title', 'Holidays/Annual Leave');
+  await expect(approvedCell.locator('.timeline__tooltip')).toHaveText(`${CURRENT_MONTH}-03: Holidays/Annual Leave (approved)`);
   await expect(approvedCell.locator('.leave-block')).toHaveCSS('cursor', 'help');
-  await expect(root.getByRole('gridcell', { name: /public holiday: Founders Day/ })).toHaveAttribute('title', /H: Founders Day \(public holiday, not leave\)/);
+  await expect(root.getByRole('gridcell', { name: /public holiday: Founders Day/ }).locator('.timeline__tooltip')).toContainText('H: Founders Day (public holiday, not leave)');
   for (const selector of ['.timeline__day-header', '.timeline__cell', '.timeline__summary-cell']) {
     const weekend = root.locator(`${selector}.is-weekend`).first();
     const holiday = root.locator(`${selector}.is-holiday`).first();
@@ -733,10 +963,10 @@ test('renders monthly leave counts, keeps pending disjoint, and shows warnings',
 
   await root.getByRole('checkbox', { name: 'Show pending' }).check();
   await expect(root.getByLabel(new RegExp(`Lin Turing, ${CURRENT_MONTH}-03: pending`))).toBeVisible();
-  const pendingCell = root.getByLabel(`Lin Turing, ${CURRENT_MONTH}-03: pending`, { exact: true });
+  const pendingCell = root.getByLabel(`Lin Turing, ${CURRENT_MONTH}-03: pending, Sick Leave`, { exact: true });
   await pendingCell.hover();
   await expect(pendingCell).toHaveCSS('cursor', 'help');
-  await expect(pendingCell).toHaveAttribute('title', 'Sick Leave');
+  await expect(pendingCell.locator('.timeline__tooltip')).toHaveText(`${CURRENT_MONTH}-03: Sick Leave (pending)`);
   await expect(pendingCell.locator('.leave-block')).toHaveCSS('cursor', 'help');
 
   const threshold = root.getByRole('spinbutton', { name: 'Warn at' });

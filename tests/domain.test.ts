@@ -4,6 +4,10 @@ import {
   defaultWorkspace,
   monthDays,
   overlaps,
+  periodDays,
+  periodMonths,
+  periodRange,
+  shiftPeriod,
   shiftMonth,
   type Leave,
 } from '../src/domain';
@@ -36,6 +40,26 @@ describe('domain date helpers', () => {
     expect(shiftMonth('2024-02', 12)).toBe('2025-02');
     expect(() => shiftMonth('2026-10', 1.5)).toThrow('Invalid month delta');
     expect(() => shiftMonth('2026-13', 1)).toThrow('Invalid month');
+  });
+
+  it('builds Monday weeks, rolling three-month ranges and calendar years', () => {
+    expect(periodRange('2027-01-03', 'week')).toEqual({ start: '2026-12-28', end: '2027-01-03' });
+    expect(periodRange('2024-02-29', 'month')).toEqual({ start: '2024-02-01', end: '2024-02-29' });
+    const range = periodRange('2023-12-31', 'three-months');
+    expect(range).toEqual({ start: '2023-12-01', end: '2024-02-29' });
+    expect(periodMonths(range.start, range.end)).toEqual(['2023-12', '2024-01', '2024-02']);
+    expect(periodDays(range.start, range.end)).toHaveLength(91);
+    expect(periodRange('2024-10-10', 'year')).toEqual({ start: '2024-01-01', end: '2024-12-31' });
+    expect(periodDays('2024-01-01', '2024-12-31')).toHaveLength(366);
+    expect(() => periodRange('2026-02-29', 'week')).toThrow('Invalid anchor');
+    expect(() => periodDays('2026-01-02', '2026-01-01')).toThrow('Invalid date range');
+  });
+
+  it('navigates periods using the anchor date and clamps invalid month days', () => {
+    expect(shiftPeriod('2026-12-31', 'week', 1)).toBe('2027-01-07');
+    expect(shiftPeriod('2024-01-31', 'month', 1)).toBe('2024-02-29');
+    expect(shiftPeriod('2026-11-30', 'three-months', 1)).toBe('2027-02-28');
+    expect(shiftPeriod('2024-02-29', 'year', 1)).toBe('2025-02-28');
   });
 
   it('keeps date-only strings stable across timezone offsets', () => {

@@ -4,6 +4,7 @@ import '@testing-library/jest-dom/vitest';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   defaultWorkspace,
+  periodMonths,
   type CalendarResult,
   type Employee,
   type Group,
@@ -13,6 +14,7 @@ import {
 const mocks = vi.hoisted(() => ({
   exportGroups: vi.fn(),
   fetchCalendar: vi.fn(),
+  fetchCalendarRange: vi.fn(),
   fetchDirectory: vi.fn(),
   fetchEveryoneCalendar: vi.fn(),
   inspectWorkspace: vi.fn(),
@@ -26,6 +28,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('../src/adapter', () => ({
   fetchCalendar: mocks.fetchCalendar,
+  fetchCalendarRange: mocks.fetchCalendarRange,
   fetchDirectory: mocks.fetchDirectory,
   fetchEveryoneCalendar: mocks.fetchEveryoneCalendar,
 }));
@@ -112,6 +115,14 @@ function setupMocks(initialWorkspace: Workspace = defaultWorkspace()): void {
   mocks.fetchDirectory.mockResolvedValue(employees);
   mocks.fetchCalendar.mockImplementation((month: string) => Promise.resolve(resultForMonth(month)));
   mocks.fetchEveryoneCalendar.mockImplementation((month: string) => Promise.resolve(resultForMonth(month)));
+  mocks.fetchCalendarRange.mockImplementation((start: string, end: string) => {
+    const results = periodMonths(start, end).map(resultForMonth);
+    return Promise.resolve({
+      leaves: results.flatMap((result) => result.leaves),
+      holidays: results.flatMap((result) => result.holidays),
+      warnings: [],
+    });
+  });
   mocks.saveWorkspace.mockResolvedValue(undefined);
   mocks.subscribeWorkspace.mockReturnValue(vi.fn());
   mocks.exportGroups.mockImplementation((currentScope: string, groups: Group[]) =>
@@ -143,11 +154,126 @@ describe('Widget', () => {
     await user.type(screen.getByRole('textbox', { name: 'Search employees' }), 'avery');
     expect(screen.getByRole('rowheader', { name: 'Avery Stone' })).toBeVisible();
     expect(screen.queryByRole('rowheader', { name: 'Mira Vale' })).not.toBeInTheDocument();
-    expect(screen.getByRole('gridcell', { name: /-03: 1 confirmed, 0 pending$/ })).toBeVisible();
+    expect(screen.getByRole('gridcell', { name: /-03: 1 confirmed, 0 additional pending$/ })).toBeVisible();
     await openTeams();
     expect(await screen.findByRole('heading', { name: 'No team selected' })).toBeVisible();
     expect(screen.getByRole('button', { name: 'Create your first team' })).toBeVisible();
     expect(mocks.fetchCalendar).not.toHaveBeenCalled();
+  });
+
+  it('switches periods in both modes and drills down from a year month', async () => {
+    const user = userEvent.setup();
+    const year = new Date().toISOString().slice(0, 4);
+    mocks.loadWorkspace.mockResolvedValue(workspaceWithGroup());
+    mocks.fetchCalendarRange.mockResolvedValue({
+      leaves: [
+        { id: 'a', userId: '1', start: `${year}-01-03`, end: `${year}-01-03`, status: 'approved', label: 'Avery Stone (Avery) is on Holidays/Annual Leave' },
+        { id: 'p1', userId: '1', start: `${year}-01-04`, end: `${year}-01-04`, status: 'pending', label: 'Avery Stone is on Leave' },
+        { id: 'p2', userId: '2', start: `${year}-01-03`, end: `${year}-01-03`, status: 'pending', label: 'Leave' },
+        { id: 'cross', userId: '1', start: `${year}-01-30`, end: `${year}-02-02`, status: 'approved', label: 'Training is on site' },
+        { id: 'overlap', userId: '1', start: `${year}-01-31`, end: `${year}-01-31`, status: 'pending', label: 'Request' },
+        { id: 'clip', userId: '1', start: `${Number(year) - 1}-12-30`, end: `${year}-01-02`, status: 'approved', label: 'Previous leave' },
+        { id: 'outside', userId: '99', start: '1999-01-01', end: '1999-01-01', status: 'approved', label: 'Leave' },
+      ],
+      holidays: [{ start: `${year}-01-05`, end: `${year}-01-05`, label: 'Holiday' }],
+      warnings: [],
+    });
+    render(<Widget scope={scope} />);
+    await screen.findByRole('grid', { name: /everyone leave timeline/i });
+    await user.click(screen.getByRole('button', { name: 'Year' }));
+    const activeLeave = await screen.findByRole('img', { name: `Avery Stone, ${year}-01-03: Holidays/Annual Leave (approved)` });
+    expect(activeLeave).toBeVisible();
+    expect(activeLeave.querySelector('.timeline__tooltip')?.textContent).toBe(`${year}-01-03: Holidays/Annual Leave (approved)`);
+    const clipped = screen.getByRole('img', { name: `Avery Stone, ${Number(year) - 1}-12-30 to ${year}-01-02: Previous leave (approved)` });
+    expect(clipped.querySelector('.timeline__tooltip')?.textContent).toBe(`${Number(year) - 1}-12-30 to ${year}-01-02: Previous leave (approved)`);
+    const crossing = screen.getByRole('img', { name: `Avery Stone, ${year}-01-30 to ${year}-02-02: Training is on site (approved)` });
+    expect(crossing).toBeVisible();
+    expect(crossing.querySelector('.timeline__tooltip')?.textContent).toBe(`${year}-01-30 to ${year}-02-02: Training is on site (approved)`);
+    const yearDays = new Date(Date.UTC(Number(year), 1, 29)).getUTCMonth() === 1 ? 366 : 365;
+    expect(parseFloat(crossing.style.left)).toBeCloseTo(29 / yearDays * 100);
+    expect(parseFloat(crossing.style.width)).toBeCloseTo(4 / yearDays * 100);
+    expect(screen.queryByRole('rowheader', { name: 'Monthly summary' })).not.toBeInTheDocument();
+    expect(screen.getByRole('columnheader', { name: /January/ })).not.toHaveTextContent('H');
+    expect(screen.getByRole('region', { name: /Holidays in/ })).toHaveTextContent('Holiday');
+    expect(screen.getByRole('region', { name: /Holidays in/ })).toHaveTextContent('Public holidays are listed below. They are not counted as leave.');
+    expect(screen.queryByRole('rowheader', { name: /Unknown employee/ })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('checkbox', { name: 'Show pending' }));
+    const pending = screen.getByRole('img', { name: `Avery Stone, ${year}-01-04: Leave (pending)` });
+    expect(pending).toBeVisible();
+    expect(pending.querySelector('.timeline__tooltip')?.textContent).toBe(`${year}-01-04: Leave (pending)`);
+    expect(screen.queryByRole('img', { name: `Avery Stone, ${year}-01-31: Request (pending)` })).not.toBeInTheDocument();
+    await user.type(screen.getByRole('textbox', { name: 'Search employees' }), 'Avery');
+    expect(screen.queryByRole('rowheader', { name: 'Mira Vale' })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Teams' }));
+    expect(await screen.findByRole('grid', { name: /team leave timeline/i })).toBeVisible();
+    expect(mocks.fetchCalendarRange).toHaveBeenLastCalledWith(`${year}-01-01`, `${year}-12-31`, ['1', '2'], expect.any(AbortSignal));
+    await user.clear(screen.getByRole('spinbutton', { name: /Warn at/ }));
+    await user.type(screen.getByRole('spinbutton', { name: /Warn at/ }), '2');
+    expect(screen.getByText(`${year}-01-03`)).toBeVisible();
+    await user.click(screen.getByRole('button', { name: `Show January ${year}` }));
+    expect(await screen.findByRole('grid', { name: `January ${year} team leave timeline` })).toBeVisible();
+    expect(screen.getByRole('region', { name: /Holidays in/ })).toHaveTextContent('Public holidays are marked H in the calendar. They are not counted as leave.');
+    expect(screen.getByRole('button', { name: 'Month' })).toHaveAttribute('aria-pressed', 'true');
+    await user.click(screen.getByRole('button', { name: '3 months' }));
+    expect(await screen.findByRole('columnheader', { name: `March ${year}` })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Next 3 months' })).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Week' }));
+    expect(await screen.findByRole('button', { name: 'Next week' })).toBeVisible();
+    expect(screen.getByRole('grid', { name: /team leave timeline/i }).querySelectorAll('.timeline__row--header .timeline__day-header')).toHaveLength(7);
+  });
+
+  it('shows full leave dates for split and overlapping year bars', async () => {
+    const user = userEvent.setup();
+    const year = new Date().toISOString().slice(0, 4);
+    mocks.fetchCalendarRange.mockResolvedValue({
+      leaves: [
+        { id: 'pending', userId: '1', start: `${year}-01-10`, end: `${year}-01-15`, status: 'pending', label: 'Requested leave' },
+        { id: 'approved', userId: '1', start: `${year}-01-12`, end: `${year}-01-13`, status: 'approved', label: 'Annual leave' },
+        { id: 'first', userId: '1', start: `${year}-01-20`, end: `${year}-01-23`, status: 'approved', label: 'First leave' },
+        { id: 'second', userId: '1', start: `${year}-01-22`, end: `${year}-01-25`, status: 'approved', label: 'Second leave' },
+        { id: 'end', userId: '2', start: `${year}-12-30`, end: `${Number(year) + 1}-01-02`, status: 'approved', label: 'Next year leave' },
+      ],
+      holidays: [],
+      warnings: [],
+    });
+    render(<Widget scope={scope} />);
+    await screen.findByRole('grid', { name: /everyone leave timeline/i });
+    await user.click(screen.getByRole('button', { name: 'Year' }));
+    await user.click(screen.getByRole('checkbox', { name: 'Show pending' }));
+
+    const splitBars = await screen.findAllByRole('img', { name: `Avery Stone, ${year}-01-10 to ${year}-01-15: Requested leave (pending)` });
+    expect(splitBars).toHaveLength(2);
+    for (const bar of splitBars) {
+      expect(bar.querySelector('.timeline__tooltip')?.textContent).toBe(`${year}-01-10 to ${year}-01-15: Requested leave (pending)`);
+    }
+    expect(screen.getByRole('img', { name: `Avery Stone, ${year}-01-22 to ${year}-01-25: Second leave (approved)` })).toBeVisible();
+    expect(screen.getByRole('img', { name: `Mira Vale, ${year}-12-30 to ${Number(year) + 1}-01-02: Next year leave (approved)` })).toBeVisible();
+  });
+
+  it('aborts an obsolete range and does not display its late result', async () => {
+    const user = userEvent.setup();
+    let resolveRange: (result: CalendarResult) => void = () => undefined;
+    mocks.fetchCalendarRange.mockImplementation(() => new Promise<CalendarResult>((resolve) => { resolveRange = resolve; }));
+    render(<Widget scope={scope} />);
+    await screen.findByRole('grid', { name: /everyone leave timeline/i });
+    await user.click(screen.getByRole('button', { name: 'Year' }));
+    const signal = mocks.fetchCalendarRange.mock.calls.at(-1)?.[3] as AbortSignal;
+    await user.click(screen.getByRole('button', { name: 'Month' }));
+    expect(signal.aborted).toBe(true);
+    await screen.findByRole('grid', { name: /everyone leave timeline/i });
+    await act(async () => resolveRange({ leaves: [], holidays: [], warnings: ['obsolete result'] }));
+    expect(screen.queryByText('obsolete result')).not.toBeInTheDocument();
+  });
+
+  it('shows a range failure instead of a partial calendar', async () => {
+    const user = userEvent.setup();
+    mocks.fetchCalendarRange.mockRejectedValue(new Error('One month failed'));
+    render(<Widget scope={scope} />);
+    await screen.findByRole('grid', { name: /everyone leave timeline/i });
+    await user.click(screen.getByRole('button', { name: 'Year' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('One month failed');
+    expect(screen.queryByRole('grid', { name: /everyone leave timeline/i })).not.toBeInTheDocument();
   });
 
   it('shows the view when an older workspace was saved as collapsed', async () => {
@@ -175,7 +301,7 @@ describe('Widget', () => {
     expect(screen.getByRole('rowheader', { name: 'Mira Vale' })).toBeVisible();
     expect(screen.queryByRole('rowheader', { name: 'Avery Stone' })).not.toBeInTheDocument();
     expect(screen.queryByRole('rowheader', { name: /Unknown employee/ })).not.toBeInTheDocument();
-    expect(screen.getByRole('gridcell', { name: /-03: 0 confirmed, 1 pending$/ })).toBeVisible();
+    expect(screen.getByRole('gridcell', { name: /-03: 0 confirmed, 1 additional pending$/ })).toBeVisible();
   });
 
   it('does not show an empty everyone calendar as available when the directory fails', async () => {
@@ -394,19 +520,20 @@ describe('Widget', () => {
     await openTeams();
     await screen.findByRole('grid', { name: /team leave timeline/i });
     const section = screen.getByRole('region', { name: /Holidays in/ });
+    expect(section).toHaveTextContent('Public holidays are marked H in the calendar. They are not counted as leave.');
     const dates = Array.from(section.querySelectorAll('time'));
     expect(dates.map((date) => date.dateTime.slice(-2))).toEqual(['04', '08', '09']);
     expect(dates.every((date) => Boolean(date.textContent?.includes(date.dateTime.slice(0, 4))))).toBe(true);
     expect(within(section).queryByText('Outside month')).not.toBeInTheDocument();
-    const summary = screen.getByRole('gridcell', { name: /: 1 confirmed, 1 pending$/ });
-    expect(summary.title.split('\n').slice(1)).toEqual(['1 approved leave', '1 additional pending requests']);
+    const summary = screen.getByRole('gridcell', { name: /: 1 confirmed, 1 additional pending$/ });
+    expect(summary.querySelector('.timeline__tooltip')?.textContent?.split('\n').slice(1)).toEqual(['1 approved leave', '1 additional pending requests']);
     const holidaySummary = screen.getByRole('gridcell', { name: /public holiday: Founders Day/ });
-    expect(holidaySummary.title).toContain('H: Founders Day (public holiday, not leave)');
+    expect(holidaySummary.querySelector('.timeline__tooltip')).toHaveTextContent('H: Founders Day (public holiday, not leave)');
     expect(holidaySummary).toHaveClass('is-holiday');
     expect(holidaySummary.querySelector('.holiday-label')).not.toHaveAttribute('title');
   });
 
-  it('shows only leave type in whole-day tooltips, without member names or status', async () => {
+  it('shows date, leave type and status in whole-day tooltips, without member names', async () => {
     const user = userEvent.setup();
     mocks.loadWorkspace.mockResolvedValue(workspaceWithGroup());
     mocks.fetchCalendar.mockImplementation((month: string) => {
@@ -418,10 +545,11 @@ describe('Widget', () => {
     render(<Widget scope={scope} />);
     await openTeams();
     const approved = await screen.findByLabelText(/Avery Stone, .*03: approved/);
-    expect(approved).toHaveAttribute('title', 'Holidays/Annual Leave');
+    const date = new Date().toISOString().slice(0, 7) + '-03';
+    expect(approved.querySelector('.timeline__tooltip')?.textContent).toBe(`${date}: Holidays/Annual Leave (approved)`);
     expect(approved.querySelector('.leave-block')).not.toHaveAttribute('title');
     await user.click(screen.getByRole('checkbox', { name: 'Show pending' }));
-    expect(screen.getByLabelText(/Mira Vale, .*03: pending/)).toHaveAttribute('title', 'Sick Leave');
+    expect(screen.getByLabelText(/Mira Vale, .*03: pending/).querySelector('.timeline__tooltip')?.textContent).toBe(`${date}: Sick Leave (pending)`);
   });
 
   it('preserves missing member IDs after directory refresh fails', async () => {

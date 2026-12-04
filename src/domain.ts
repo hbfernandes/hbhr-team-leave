@@ -46,6 +46,8 @@ export interface CalendarResult {
   warnings: string[];
 }
 
+export type TimelinePeriod = 'week' | 'month' | 'three-months' | 'year';
+
 interface ParsedDate {
   year: number;
   month: number;
@@ -136,6 +138,74 @@ export function shiftMonth(month: string, delta: number): string {
   }
 
   return formatMonth(year, monthNumber);
+}
+
+export function shiftDate(date: string, delta: number): string {
+  if (dateOnly(date) !== date || !Number.isSafeInteger(delta)) {
+    throw new RangeError(`Invalid date or delta: ${date}`);
+  }
+  const value = new Date(`${date}T12:00:00Z`);
+  value.setUTCDate(value.getUTCDate() + delta);
+  const result = dateOnly(value);
+  if (!result || !DATE_PATTERN.test(result)) {
+    throw new RangeError(`Date out of range: ${date}`);
+  }
+  return result;
+}
+
+export function periodRange(anchor: string, period: TimelinePeriod): { start: string; end: string } {
+  if (dateOnly(anchor) !== anchor) {
+    throw new RangeError(`Invalid anchor date: ${anchor}`);
+  }
+  const month = anchor.slice(0, 7);
+  if (period === 'week') {
+    const weekday = new Date(`${anchor}T12:00:00Z`).getUTCDay();
+    const start = shiftDate(anchor, -((weekday + 6) % 7));
+    return { start, end: shiftDate(start, 6) };
+  }
+  if (period === 'year') {
+    return { start: `${anchor.slice(0, 4)}-01-01`, end: `${anchor.slice(0, 4)}-12-31` };
+  }
+  const lastMonth = period === 'month' ? month : shiftMonth(month, 2);
+  const lastDay = monthDays(lastMonth).at(-1);
+  if (!lastDay) throw new RangeError(`Invalid month: ${lastMonth}`);
+  return { start: `${month}-01`, end: lastDay };
+}
+
+export function periodDays(start: string, end: string): string[] {
+  if (dateOnly(start) !== start || dateOnly(end) !== end || start > end) {
+    throw new RangeError('Invalid date range.');
+  }
+  const days: string[] = [];
+  for (let day = start; ; day = shiftDate(day, 1)) {
+    days.push(day);
+    if (day === end) break;
+  }
+  return days;
+}
+
+export function periodMonths(start: string, end: string): string[] {
+  if (dateOnly(start) !== start || dateOnly(end) !== end || start > end) {
+    throw new RangeError('Invalid date range.');
+  }
+  const months: string[] = [];
+  const endMonth = end.slice(0, 7);
+  for (let month = start.slice(0, 7); ; month = shiftMonth(month, 1)) {
+    months.push(month);
+    if (month === endMonth) break;
+  }
+  return months;
+}
+
+export function shiftPeriod(anchor: string, period: TimelinePeriod, direction: -1 | 1): string {
+  if (dateOnly(anchor) !== anchor) {
+    throw new RangeError(`Invalid anchor date: ${anchor}`);
+  }
+  if (period === 'week') return shiftDate(anchor, direction * 7);
+  const delta = period === 'year' ? 12 : period === 'three-months' ? 3 : 1;
+  const nextMonth = shiftMonth(anchor.slice(0, 7), direction * delta);
+  const lastDay = monthDays(nextMonth).length;
+  return `${nextMonth}-${String(Math.min(Number(anchor.slice(8)), lastDay)).padStart(2, '0')}`;
 }
 
 export function dateOnly(input: unknown): string | null {

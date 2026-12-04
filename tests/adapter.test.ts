@@ -3,6 +3,7 @@ import {
   AdapterError,
   fetchAccountIdentity,
   fetchCalendar,
+  fetchCalendarRange,
   fetchDirectory,
   fetchEveryoneCalendar,
   parseAccountProfile,
@@ -462,6 +463,61 @@ describe('adapter requests', () => {
     const result = await fetchCalendar('2026-10', ['123']);
     expect(result.leaves.map((leave) => leave.userId)).toEqual(['123']);
     expect(new URL(fetchMock.mock.calls[0]?.[0] as string, 'https://hbhr.invalid').searchParams.getAll('user_id[]')).toEqual(['123']);
+  });
+
+  it('merges monthly requests without duplicate events or holidays and retains team filtering', async () => {
+    fetchMock.mockImplementation(() => Promise.resolve(response(JSON.stringify({
+      success: true,
+      calendar_data: [
+        calendarEvent({ start: '2026-10-30', end: '2026-11-02' }),
+        calendarEvent({ id: 11, user_id: 999 }),
+        { type: 'public-holiday', start: '2026-10-31', end: '2026-11-01', only_text: 'Holiday' },
+        { type: 'unsupported', start: '2026-10-01', end: '2026-10-01' },
+      ],
+    }), 200, { 'content-type': 'application/json' })));
+
+    const result = await fetchCalendarRange('2026-10-30', '2026-11-05', ['123']);
+    expect(result.leaves).toHaveLength(1);
+    expect(result.holidays).toHaveLength(1);
+    expect(result.warnings).toEqual(['Ignored unsupported calendar event type.']);
+    const urls = fetchMock.mock.calls.map(([url]) => new URL(url as string, 'https://hbhr.invalid'));
+    expect(urls.map((url) => url.searchParams.get('first_day'))).toEqual(['Thu Oct 01 2026', 'Sun Nov 01 2026']);
+    expect(urls.every((url) => url.searchParams.getAll('user_id[]').join() === '123')).toBe(true);
+
+    await fetchCalendarRange('2026-10-30', '2026-11-05', null);
+    expect(fetchMock.mock.calls.slice(2).every(([url]) =>
+      new URL(url as string, 'https://hbhr.invalid').searchParams.getAll('user_id[]').length === 0)).toBe(true);
+  });
+
+  it('fails the whole range and aborts other requests when one month fails', async () => {
+    const signals: AbortSignal[] = [];
+    fetchMock.mockImplementation((_url: string, init: RequestInit) => new Promise<Response>((resolve, reject) => {
+      const signal = init.signal as AbortSignal;
+      signals.push(signal);
+      if (signals.length === 2) resolve(response('', 503));
+      else signal.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')), { once: true });
+    }));
+
+    await expect(fetchCalendarRange('2026-01-01', '2026-12-31', null)).rejects.toThrow('HBHR request failed (503)');
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(signals[0].aborted).toBe(true);
+    expect(signals[2].aborted).toBe(true);
+  });
+
+  it('cancels the whole range without starting more months', async () => {
+    const parent = new AbortController();
+    const signals: AbortSignal[] = [];
+    fetchMock.mockImplementation((_url: string, init: RequestInit) => new Promise<Response>((_resolve, reject) => {
+      const signal = init.signal as AbortSignal;
+      signals.push(signal);
+      signal.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')), { once: true });
+    }));
+    const result = fetchCalendarRange('2026-01-01', '2026-12-31', null, parent.signal);
+    parent.abort();
+    await expect(result).rejects.toMatchObject({ name: 'AbortError' });
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(signals.every((signal) => signal.aborted)).toBe(true);
+    await expect(fetchCalendarRange('2026-01-01', '2026-12-31', [])).resolves.toEqual({ leaves: [], holidays: [], warnings: [] });
   });
 
   it('propagates parent abort to bounded request signal', async () => {

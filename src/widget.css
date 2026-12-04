@@ -493,12 +493,12 @@ button:disabled {
 
 .timeline {
   display: grid;
-  min-width: max(760px, calc(176px + var(--day-count) * 37px));
+  min-width: max(760px, calc(176px + var(--day-count) * var(--column-width)));
 }
 
 .timeline__row {
   display: grid;
-  grid-template-columns: 176px repeat(var(--day-count), minmax(37px, 1fr));
+  grid-template-columns: 176px repeat(var(--day-count), minmax(var(--column-width), 1fr));
   min-height: 44px;
 }
 
@@ -514,6 +514,143 @@ button:disabled {
   z-index: 2;
 }
 
+.timeline__row--month-groups {
+  background: var(--hbhr-accent-strong);
+  color: var(--hbhr-surface);
+  min-height: 28px;
+  position: sticky;
+  top: 0;
+  z-index: 3;
+}
+
+.timeline--three-months .timeline__row--header {
+  top: 28px;
+}
+
+.timeline__month-group {
+  border-right: 1px solid var(--hbhr-line);
+  font-weight: 600;
+  padding: 4px;
+  text-align: center;
+}
+
+.timeline__month-button {
+  background: transparent;
+  border: 0;
+  color: inherit;
+  font-size: 0.75rem;
+  min-height: 32px;
+  padding: 4px;
+}
+
+.timeline--year .timeline__row {
+  grid-template-columns: 176px minmax(0, 1fr);
+}
+
+.timeline__year-header,
+.timeline__year-track {
+  min-width: 0;
+  position: relative;
+}
+
+.timeline__year-header {
+  min-height: 44px;
+}
+
+.timeline__year-month {
+  align-items: center;
+  border-right: 1px solid var(--hbhr-line);
+  display: flex;
+  height: 100%;
+  justify-content: center;
+  position: absolute;
+}
+
+.timeline__year-track {
+  background-image: linear-gradient(to right, transparent calc(100% - 1px), var(--hbhr-line) calc(100% - 1px));
+  background-size: calc(100% / var(--day-count)) 100%;
+  z-index: 0;
+}
+
+.timeline__year-track:has(.timeline__year-bar:hover),
+.timeline__year-track:has(.timeline__year-bar:focus-visible) {
+  z-index: 3;
+}
+
+.timeline__year-bar {
+  border-radius: 2px;
+  cursor: help;
+  height: 24px;
+  position: absolute;
+  top: 10px;
+  z-index: 2;
+}
+
+.timeline__year-bar--approved {
+  background: var(--hbhr-approved);
+}
+
+.timeline__year-bar--pending {
+  background: repeating-linear-gradient(135deg, var(--hbhr-pending) 0 3px, var(--hbhr-pending-soft) 3px 6px);
+}
+
+.timeline__tooltip-anchor:focus-visible {
+  outline: 3px solid var(--hbhr-accent);
+  outline-offset: 2px;
+}
+
+.timeline__tooltip-anchor {
+  cursor: help;
+}
+
+.timeline__tooltip-anchor:hover,
+.timeline__tooltip-anchor:focus-visible {
+  z-index: 3;
+}
+
+.timeline__tooltip {
+  background: var(--hbhr-ink);
+  border-radius: 4px;
+  color: var(--hbhr-surface);
+  display: none;
+  font-size: 12px;
+  left: 0;
+  padding: 5px 8px;
+  pointer-events: none;
+  position: fixed;
+  top: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+  width: max-content;
+}
+
+.timeline__tooltip-anchor:hover > .timeline__tooltip,
+.timeline__tooltip-anchor:focus-visible > .timeline__tooltip {
+  display: block;
+}
+
+.timeline__year-today {
+  border-left: 2px solid #d99a21;
+  border-right: 2px solid #d99a21;
+  bottom: 0;
+  pointer-events: none;
+  position: absolute;
+  top: 0;
+  z-index: 3;
+}
+
+.timeline__year-today--header {
+  border-top: 2px solid #d99a21;
+}
+
+.timeline--year .timeline__row:last-child .timeline__year-today {
+  border-bottom: 2px solid #d99a21;
+}
+
+:host([data-theme="dark"]) .timeline__year-today {
+  border-color: #fbbf24;
+}
+
 .timeline__name {
   align-items: center;
   background: var(--hbhr-surface);
@@ -524,7 +661,7 @@ button:disabled {
   padding: 7px 10px;
   position: sticky;
   left: 0;
-  z-index: 2;
+  z-index: 4;
 }
 
 .timeline__name span {
@@ -547,7 +684,7 @@ button:disabled {
   font-weight: 800;
   letter-spacing: 0.04em;
   text-transform: uppercase;
-  z-index: 3;
+  z-index: 4;
 }
 
 .timeline__day-header,
@@ -567,7 +704,7 @@ button:disabled {
   padding: 5px 2px;
 }
 
-.timeline__day-header span {
+.timeline__day-header > span:not(.timeline__tooltip) {
   color: inherit;
   font-size: 0.62rem;
   text-transform: uppercase;

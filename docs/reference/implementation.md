@@ -4,7 +4,7 @@ title: Implementation reference
 description: Current UI behavior, HBHR contracts, storage limits and validation evidence.
 status: stable
 last_reviewed: 2026-10-02
-generated: { by: github-copilot, at: "2026-12-03T16:37:00Z" }
+generated: { by: github-copilot, at: "2026-12-04T10:30:20Z" }
 ---
 
 # Facts
@@ -23,20 +23,21 @@ generated: { by: github-copilot, at: "2026-12-03T16:37:00Z" }
 ## Teams and display
 
 - Team Leave opens in **Everyone** mode. A segmented control switches to **Teams**; the last selected team remains saved. Mode and overview filters are not saved.
-- Everyone shows a monthly timeline and daily counts for the visible roster, without monthly summary counters, coverage watch or its threshold. Name search and department, manager, and region filters also filter the counts. Calendar members absent from the directory are shown as unknown and reported, including those with hidden pending leave; metadata filters exclude them.
+- Everyone shows a timeline and counts for the visible roster, without Teams summary counters, coverage watch or its threshold. Name search and department, manager, and region filters also filter the counts. Calendar members absent from the directory are shown as unknown and reported when their leave intersects the displayed period, including those with hidden pending leave; metadata filters exclude them.
 - An empty cell does not confirm availability. Everyone assumes that the unfiltered calendar includes leave visible to the account; completeness is not verified for all accounts.
 - Create, edit, rename and delete teams; deletion asks for confirmation. One employee can belong to multiple teams.
 - Text search is trimmed, case-insensitive **name-only** substring matching. Department, manager and region are separate exact filters combined with search.
 - Matching selected employees appear first under **Selected members**, followed by a divider and **Other employees**. Filters also apply to selected employees; no hidden member is automatically removed. Missing saved IDs remain preserved with a warning; directory-only picker rows cannot individually remove unresolved IDs.
-- Defaults: Everyone mode, no selected team, pending off and warning threshold 3. Threshold accepts integers 1–1000. Selected team, pending and threshold persist; month and mode do not. The view always stays expanded, including when a saved workspace has a legacy collapsed preference.
-- Monthly timeline supports previous/next month and Today. Initial month/Today derive from the current UTC date.
-- The current UTC day's column has a stronger amber outline spanning its day header, member rows and daily summary, with a brighter border in dark theme. The header carries `aria-current="date"`. The outline stays behind the sticky employee names during horizontal scrolling. It appears only in the displayed current month and updates on render; it does not change leave/holiday shading or intercept cell tooltips.
-- Approved blocks show A; optional pending blocks show P. Approved takes precedence when both occur for a person/day. Leave-cell tooltip extracts only the leave type from the verified possessive description format; unrecognized descriptions are shown unchanged. Leave cells and summary cells use a help cursor.
-- Daily summary always shows approved and additional pending counts, even when pending blocks are hidden. Each person counts once per date, and additional pending excludes people approved that same date. Whole-cell tooltip explains counts concisely and includes H when a holiday is present.
+- Defaults: Everyone mode, Month period, no selected team, pending off and warning threshold 3. Threshold accepts integers 1–1000. Selected team, pending and threshold persist; period, anchor date and mode do not. The view always stays expanded, including when a saved workspace has a legacy collapsed preference.
+- Both modes offer Week, Month, 3 months and Year. Weeks run Monday–Sunday; three months start with the anchor month; years run January–December. Previous/next move by the selected period, and Today uses the current UTC date. Switching periods and modes keeps the anchor date; month or year navigation clamps the day when necessary. Year month headings open that month.
+- The current UTC day's column has a stronger amber outline spanning its day header, member rows and daily summary, with a brighter border in dark theme. The header carries `aria-current="date"`. In Year, a narrower outline marks the exact day across the timeline. The outline stays behind the sticky employee names during horizontal scrolling. It updates on render and does not change leave/holiday shading or intercept cell tooltips.
+- Approved blocks show A; optional pending blocks show P. Approved takes precedence when both occur for a person/day. Leave tooltips show the date, leave type and status on hover or keyboard focus. They extract the leave type from the possessive description format and from a matching directory name followed by "is on"; unrecognized descriptions are shown unchanged. Leave cells and summary cells use a help cursor.
+- Daily summary always shows approved and additional pending counts, even when pending blocks are hidden. Each person counts once per date, and additional pending excludes people approved that same date. The hover and keyboard-focus tooltip explains counts and includes H when a holiday is present.
 - **Show pending** changes pending-block visibility and includes additional pending in warning thresholds; it does not suppress pending summary counts.
-- Teams monthly **Confirmed away** and **Additional pending** count distinct people appearing in each daily category across the month, not person-days. Someone approved on one day and pending on another can appear in both monthly totals; daily categories are disjoint, monthly totals need not be.
-- Teams warning days list dates, counted members and names. Weekends and holiday columns use the same shading. Holidays show H, do not add absence counts and are listed chronologically with weekday/date; a multi-day holiday appears on each matching day of the selected month. Calendar validation notes are a separate final section.
-- Refresh reloads directory/calendar, with last successful calendar refresh time, loading/error and explicit stale-result indicators. Stale calendar is only displayed for its matching mode, team and month key.
+- Year uses a horizontally scrollable daily timeline at 10 pixels per day. Each bar shows a contiguous visible part of a leave record; the full record dates, leave type and status appear on hover or keyboard focus. The accessible label also identifies the employee. Approved leave takes precedence on overlapping days, and pending bars follow **Show pending**. Bars are clipped to the selected year. Year has no daily summary row; open a month for daily counts.
+- Teams **Confirmed away** and **Additional pending** count distinct people appearing in each daily category across the selected period, not person-days. Teams warning days use daily overlaps and list dates, counted members and names.
+- Weekends and holiday columns use the same shading in Week, Month and 3 months. Holidays show H in the daily summary and have a hover and keyboard-focus tooltip on the day heading. They do not add absence counts and are listed chronologically with weekday/date; a multi-day holiday appears on each matching day of the selected period. Year month headings do not show holiday markers; the holiday list remains available below and states that public holidays are listed below rather than marked H. Calendar validation notes are a separate final section.
+- Refresh reloads directory/calendar, with last successful calendar refresh time, loading/error and explicit stale-result indicators. Stale calendar is only displayed for its matching mode, team and period range.
 
 ## Verified HBHR contracts
 
@@ -48,8 +49,8 @@ generated: { by: github-copilot, at: "2026-12-03T16:37:00Z" }
 | Retained directory fields | ID, name, department, Line Manager and region; no retained email, phone, photo or notes |
 | Calendar | GET `/home/get-calendar`; `first_day`, `last_day`, and repeated `user_id[]` in Teams; no `user_id[]` in Everyone; query dates such as `Thu Oct 01 2026` |
 | Calendar response | `{success:true, calendar_data:[...]}`; leave `user_id`, ID, start/end, approved/pending status, `only_text`; public-holiday records separate |
-| Date handling | Inclusive date-only ranges; Teams filters selected members locally as well as in the request; an empty team skips the calendar request |
-| Request safety | Ten-second timeout, cancellation/latest-response guards; authentication/malformed responses are errors, not no-leave results |
+| Date handling | Inclusive date-only ranges; each overlapping month is requested separately; Teams filters selected members locally as well as in the request; an empty team skips the calendar request |
+| Request safety | At most three concurrent monthly requests, each with a ten-second timeout; duplicate results are merged; a failed month fails the range; cancellation/latest-response guards apply to the whole range; authentication/malformed responses are errors, not no-leave results |
 
 Automatic scope is `hbhr:company:<companyId>:user:<userId>` from the authenticated profile contract. Both IDs are required; the company marker is not assumed to be universal. Missing/ambiguous/unsupported profile identity blocks automatic loading and offers explicit manual scope `hbhr:manual:<label>`. Manual scope is cleared on full reload or leaving the eligible section. Profile HTML and unrelated fields are not persisted or logged.
 

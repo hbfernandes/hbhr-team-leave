@@ -5,6 +5,7 @@ import {
   type Holiday,
   type Leave,
   monthDays,
+  periodMonths,
 } from './domain';
 
 const DIRECTORY_PATH = '/people-directory';
@@ -776,6 +777,57 @@ export async function fetchCalendar(
 
 export async function fetchEveryoneCalendar(month: string, signal?: AbortSignal): Promise<CalendarResult> {
   return fetchCalendarRequest(month, null, signal);
+}
+
+export async function fetchCalendarRange(
+  start: string,
+  end: string,
+  memberIds: string[] | null,
+  signal?: AbortSignal,
+): Promise<CalendarResult> {
+  const months = periodMonths(start, end);
+  if (memberIds !== null && memberIds.length === 0) {
+    return { leaves: [], holidays: [], warnings: [] };
+  }
+  const controller = new AbortController();
+  const abort = (): void => controller.abort();
+  if (signal?.aborted) controller.abort();
+  else signal?.addEventListener('abort', abort, { once: true });
+
+  const results: CalendarResult[] = new Array(months.length);
+  let next = 0;
+  async function worker(): Promise<void> {
+    while (next < months.length) {
+      if (controller.signal.aborted) throw new DOMException('Calendar request aborted.', 'AbortError');
+      const index = next++;
+      results[index] = memberIds === null
+        ? await fetchEveryoneCalendar(months[index], controller.signal)
+        : await fetchCalendar(months[index], memberIds, controller.signal);
+    }
+    if (controller.signal.aborted) throw new DOMException('Calendar request aborted.', 'AbortError');
+  }
+
+  try {
+    await Promise.all(Array.from({ length: Math.min(3, months.length) }, () => worker()));
+    const leaves = new Map<string, Leave>();
+    const holidays = new Map<string, Holiday>();
+    const warnings = new Set<string>();
+    for (const result of results) {
+      for (const leave of result.leaves) {
+        leaves.set(JSON.stringify([leave.id, leave.userId, leave.start, leave.end, leave.status, leave.label]), leave);
+      }
+      for (const holiday of result.holidays) {
+        holidays.set(JSON.stringify([holiday.start, holiday.end, holiday.label]), holiday);
+      }
+      for (const warning of result.warnings) warnings.add(warning);
+    }
+    return { leaves: [...leaves.values()], holidays: [...holidays.values()], warnings: [...warnings] };
+  } catch (error) {
+    controller.abort();
+    throw error;
+  } finally {
+    signal?.removeEventListener('abort', abort);
+  }
 }
 
 async function fetchCalendarRequest(

@@ -12,16 +12,19 @@ import {
 } from 'react';
 import {
   defaultWorkspace,
-  monthDays,
   overlaps,
-  shiftMonth,
+  periodDays,
+  periodMonths,
+  periodRange,
+  shiftPeriod,
   type CalendarResult,
   type Employee,
   type Group,
   type Preferences,
+  type TimelinePeriod,
   type Workspace,
 } from './domain';
-import { fetchCalendar, fetchDirectory, fetchEveryoneCalendar } from './adapter';
+import { fetchCalendar, fetchCalendarRange, fetchDirectory, fetchEveryoneCalendar } from './adapter';
 import {
   exportGroups,
   inspectWorkspace,
@@ -51,8 +54,8 @@ interface ImportPreview {
 
 const MAX_IMPORT_BYTES = 256 * 1024;
 
-function currentMonth(): string {
-  return new Date().toISOString().slice(0, 7);
+function currentDate(): string {
+  return new Date().toISOString().slice(0, 10);
 }
 
 function errorMessage(error: unknown, fallback: string): string {
@@ -90,6 +93,13 @@ function formatDate(date: string): string {
   }).format(new Date(`${date}T00:00:00Z`));
 }
 
+function formatPeriod(period: TimelinePeriod, start: string, end: string): string {
+  if (period === 'month') return formatMonth(start.slice(0, 7));
+  if (period === 'year') return start.slice(0, 4);
+  if (period === 'three-months') return `${formatMonth(start.slice(0, 7))} – ${formatMonth(end.slice(0, 7))}`;
+  return `${formatDate(start)} – ${formatDate(end)}`;
+}
+
 function formatLastRefreshed(value: string | null): string {
   if (!value) {
     return 'Last successful refresh: none';
@@ -114,10 +124,14 @@ function dateInRange(date: string, start: string, end: string): boolean {
   return date >= start && date <= end;
 }
 
-function leaveTypeLabel(label: string): string {
-  // HBHR descriptions use "Member (nickname)'s Leave Type is pending/approved".
+function leaveTypeLabel(label: string, name: string | undefined): string {
   const description = label.match(/['’]s\s+(.+?)\s+is\s+(?:approved|pending)\.?$/i);
-  return description?.[1].trim() || label;
+  if (description?.[1].trim()) return description[1].trim();
+  if (name && label.toLowerCase().startsWith(name.toLowerCase())) {
+    const activeLeave = label.slice(name.length).match(/^(?:\s+\([^)]*\))?\s+is on\s+(.+)$/i);
+    if (activeLeave?.[1].trim()) return activeLeave[1].trim();
+  }
+  return label;
 }
 
 function distinctValues(
@@ -192,7 +206,8 @@ export function Widget({ scope, legacyScope }: { scope: string; legacyScope?: st
   const [employees, setEmployees] = useState<Employee[]>([]);
   const [directoryStatus, setDirectoryStatus] = useState<DirectoryStatus>('idle');
   const [directoryError, setDirectoryError] = useState('');
-  const [month, setMonth] = useState(currentMonth);
+  const [anchorDate, setAnchorDate] = useState(currentDate);
+  const [period, setPeriod] = useState<TimelinePeriod>('month');
   const [calendar, setCalendar] = useState<CalendarResult | null>(null);
   const [calendarStatus, setCalendarStatus] = useState<CalendarStatus>('idle');
   const [calendarError, setCalendarError] = useState('');
@@ -226,15 +241,19 @@ export function Widget({ scope, legacyScope }: { scope: string; legacyScope?: st
   const importDialogRef = useRef<HTMLDialogElement>(null);
   const exportDialogRef = useRef<HTMLDialogElement>(null);
   const focusReturnRef = useRef<HTMLElement | null>(null);
+  const timelineShellRef = useRef<HTMLDivElement>(null);
 
   const selectedGroupId = workspace.preferences.selectedGroupId;
   const selectedGroup = workspace.groups.find((group) => group.id === selectedGroupId) ?? null;
   const selectedMemberKey = selectedGroup?.memberIds.join(',') ?? '';
+  const { start: rangeStart, end: rangeEnd } = periodRange(anchorDate, period);
+  const rangeLabel = formatPeriod(period, rangeStart, rangeEnd);
   const activeCalendarKey = mode === 'everyone'
-    ? `${scope}|everyone|${month}`
-    : `${scope}|teams|${selectedGroup?.id ?? ''}|${month}|${selectedMemberKey}`;
+    ? `${scope}|everyone|${period}|${rangeStart}|${rangeEnd}`
+    : `${scope}|teams|${selectedGroup?.id ?? ''}|${period}|${rangeStart}|${rangeEnd}|${selectedMemberKey}`;
   const displayedCalendar = calendarValueKeyRef.current === activeCalendarKey ? calendar : null;
-  const days = monthDays(month);
+  const days = periodDays(rangeStart, rangeEnd);
+  const months = periodMonths(rangeStart, rangeEnd);
   const employeeById = new Map(employees.map((employee) => [employee.id, employee]));
   const missingMemberIds = selectedGroup
     ? selectedGroup.memberIds.filter((memberId) => !employeeById.has(memberId))
@@ -414,8 +433,8 @@ export function Widget({ scope, legacyScope }: { scope: string; legacyScope?: st
     const group = workspace.groups.find((candidate) => candidate.id === workspace.preferences.selectedGroupId);
     const memberIds = group?.memberIds ?? [];
     const requestKey = mode === 'everyone'
-      ? `${scope}|everyone|${month}`
-      : `${scope}|teams|${group?.id ?? ''}|${month}|${memberIds.join(',')}`;
+      ? `${scope}|everyone|${period}|${rangeStart}|${rangeEnd}`
+      : `${scope}|teams|${group?.id ?? ''}|${period}|${rangeStart}|${rangeEnd}|${memberIds.join(',')}`;
     const requestId = ++calendarRequestId.current;
     const controller = new AbortController();
     const keyChanged = calendarKeyRef.current !== requestKey;
@@ -439,9 +458,11 @@ export function Widget({ scope, legacyScope }: { scope: string; legacyScope?: st
     setCalendarError('');
     const requestMemberIds = [...memberIds];
 
-    const request = mode === 'everyone'
-      ? fetchEveryoneCalendar(month, controller.signal)
-      : fetchCalendar(month, requestMemberIds, controller.signal);
+    const request = rangeStart.slice(0, 7) === rangeEnd.slice(0, 7)
+      ? mode === 'everyone'
+        ? fetchEveryoneCalendar(rangeStart.slice(0, 7), controller.signal)
+        : fetchCalendar(rangeStart.slice(0, 7), requestMemberIds, controller.signal)
+      : fetchCalendarRange(rangeStart, rangeEnd, mode === 'everyone' ? null : requestMemberIds, controller.signal);
     void request
       .then((result) => {
         if (
@@ -474,8 +495,10 @@ export function Widget({ scope, legacyScope }: { scope: string; legacyScope?: st
     return () => controller.abort();
   }, [
     calendarRefresh,
-    month,
     mode,
+    period,
+    rangeStart,
+    rangeEnd,
     scope,
     mode === 'teams' ? selectedGroupId : '',
     mode === 'teams' ? selectedMemberKey : '',
@@ -754,7 +777,9 @@ export function Widget({ scope, legacyScope }: { scope: string; legacyScope?: st
     (!overviewRegion || employee.region === overviewRegion),
   );
   const unknownOverviewIds = uniqueIds(
-    (displayedCalendar?.leaves ?? []).map((leave) => leave.userId).filter((id) => !employeeById.has(id)),
+    (displayedCalendar?.leaves ?? [])
+      .filter((leave) => leave.start <= rangeEnd && leave.end >= rangeStart)
+      .map((leave) => leave.userId).filter((id) => !employeeById.has(id)),
   );
   const overviewMemberIds = [
     ...overviewEmployees.map((employee) => employee.id),
@@ -784,8 +809,12 @@ export function Widget({ scope, legacyScope }: { scope: string; legacyScope?: st
       : row.approved.length;
     return count >= workspace.preferences.threshold;
   });
-  const timelineStyle = { '--day-count': days.length } as CSSProperties;
+  const timelineStyle = {
+    '--day-count': days.length,
+    '--column-width': period === 'year' ? '10px' : '37px',
+  } as CSSProperties;
   const today = new Date().toISOString().slice(0, 10);
+  const todayIndex = days.indexOf(today);
   const leavesByMember = new Map<string, CalendarResult['leaves']>();
   for (const leave of displayedCalendar?.leaves ?? []) {
     const memberLeaves = leavesByMember.get(leave.userId) ?? [];
@@ -797,7 +826,7 @@ export function Widget({ scope, legacyScope }: { scope: string; legacyScope?: st
     return employeeById.get(memberId)?.name ?? `Unknown employee (${memberId})`;
   }
 
-  function leaveFor(memberId: string, date: string): { status: 'approved' | 'pending'; label: string } | null {
+  function leaveFor(memberId: string, date: string): { id: string; start: string; end: string; status: 'approved' | 'pending'; label: string } | null {
     const leaves = (leavesByMember.get(memberId) ?? []).filter(
       (leave) => dateInRange(date, leave.start, leave.end),
     );
@@ -805,18 +834,118 @@ export function Widget({ scope, legacyScope }: { scope: string; legacyScope?: st
     if (!leave || (leave.status === 'pending' && !workspace.preferences.pending)) {
       return null;
     }
-    return { status: leave.status, label: leaveTypeLabel(leave.label) };
+    return { ...leave, label: leaveTypeLabel(leave.label, employeeById.get(memberId)?.name) };
   }
+
+  function yearSegments(memberId: string): Array<{ startIndex: number; endIndex: number; leave: NonNullable<ReturnType<typeof leaveFor>> }> {
+    const segments: Array<{ startIndex: number; endIndex: number; leave: NonNullable<ReturnType<typeof leaveFor>> }> = [];
+    days.forEach((date, index) => {
+      const leave = leaveFor(memberId, date);
+      if (!leave) return;
+      const previous = segments.at(-1);
+      if (previous && previous.endIndex === index - 1 && previous.leave.id === leave.id &&
+          previous.leave.start === leave.start && previous.leave.end === leave.end &&
+          previous.leave.status === leave.status && previous.leave.label === leave.label) {
+        previous.endIndex = index;
+      } else {
+        segments.push({ startIndex: index, endIndex: index, leave });
+      }
+    });
+    return segments;
+  }
+
+  function yearTodayMarker(header = false): ReactElement | null {
+    if (todayIndex < 0) return null;
+    return (
+      <span
+        aria-hidden="true"
+        className={`timeline__year-today${header ? ' timeline__year-today--header' : ''}`}
+        style={{ left: `${todayIndex / days.length * 100}%`, width: `${100 / days.length}%` }}
+      />
+    );
+  }
+
+  function positionTimelineTooltip(anchor: HTMLElement): void {
+    const tooltip = anchor.querySelector<HTMLElement>('.timeline__tooltip');
+    const shell = anchor.closest<HTMLElement>('.timeline-shell');
+    if (!tooltip || !shell) return;
+    const bounds = anchor.getBoundingClientRect();
+    const shellBounds = shell.getBoundingClientRect();
+    const name = anchor.closest('.timeline__row')?.querySelector<HTMLElement>('.timeline__name');
+    const leftEdge = Math.max(shellBounds.left + 4, (name?.getBoundingClientRect().right ?? shellBounds.left) + 4);
+    const width = Math.max(0, Math.min(260, shellBounds.right - leftEdge - 4));
+    const left = Math.max(leftEdge, Math.min(bounds.left, shellBounds.right - width - 4));
+    tooltip.style.left = `${left}px`;
+    tooltip.style.maxWidth = `${width}px`;
+    const height = tooltip.getBoundingClientRect().height;
+    const lastRow = anchor.closest('.timeline__row')?.matches(':last-child') ?? false;
+    const preferredTop = lastRow ? bounds.top - height - 4 : bounds.bottom + 4;
+    const fitsInShell = height <= shellBounds.height - 4;
+    const topLimit = fitsInShell ? shellBounds.top + 2 : 4;
+    const bottomLimit = fitsInShell ? shellBounds.bottom - 2 : window.innerHeight - 4;
+    tooltip.style.top = `${Math.max(topLimit, Math.min(preferredTop, bottomLimit - height))}px`;
+  }
+
+  function repositionTimelineTooltips(): void {
+    timelineShellRef.current
+      ?.querySelectorAll<HTMLElement>('.timeline__tooltip-anchor:hover, .timeline__tooltip-anchor:focus-visible')
+      .forEach(positionTimelineTooltip);
+  }
+
+  useEffect(() => {
+    window.addEventListener('scroll', repositionTimelineTooltips, true);
+    window.addEventListener('resize', repositionTimelineTooltips);
+    return () => {
+      window.removeEventListener('scroll', repositionTimelineTooltips, true);
+      window.removeEventListener('resize', repositionTimelineTooltips);
+    };
+  }, []);
 
   function renderTimeline(): ReactElement {
     return (
-      <div aria-label="Leave timeline scroll area" className="timeline-shell" role="region" tabIndex={0}>
-        <div aria-label={`${formatMonth(month)} ${mode === 'everyone' ? 'everyone' : 'team'} leave timeline`} className="timeline" role="grid" style={timelineStyle}>
+      <div aria-label="Leave timeline scroll area" className="timeline-shell" onScroll={repositionTimelineTooltips} ref={timelineShellRef} role="region" tabIndex={0}>
+        <div aria-label={`${rangeLabel} ${mode === 'everyone' ? 'everyone' : 'team'} leave timeline`} className={`timeline timeline--${period}`} role="grid" style={timelineStyle}>
+          {period === 'three-months' && (
+            <div className="timeline__row timeline__row--month-groups" role="row">
+              <div aria-hidden="true" className="timeline__name timeline__name--header" />
+              {months.map((month) => (
+                <div className="timeline__month-group" key={month} role="columnheader" style={{ gridColumn: `span ${days.filter((date) => date.startsWith(month)).length}` }}>
+                  {formatMonth(month)}
+                </div>
+              ))}
+            </div>
+          )}
           <div className="timeline__row timeline__row--header" role="row">
             <div className="timeline__name timeline__name--header" role="columnheader">
               {mode === 'everyone' ? 'Employee' : 'Team member'}
             </div>
-            {days.map((date) => {
+            {period === 'year' ? (
+              <div className="timeline__year-header" role="presentation">
+                {months.map((month) => {
+                  const startIndex = days.indexOf(`${month}-01`);
+                  const monthDates = days.filter((date) => date.startsWith(month));
+                  return (
+                    <div
+                      className="timeline__year-month"
+                      key={month}
+                      role="columnheader"
+                      style={{ left: `${startIndex / days.length * 100}%`, width: `${monthDates.length / days.length * 100}%` }}
+                    >
+                      <button
+                        aria-label={`Show ${formatMonth(month)}`}
+                        className="timeline__month-button"
+                        onClick={() => { setAnchorDate(`${month}-01`); setPeriod('month'); }}
+                        type="button"
+                      >
+                        {formatMonth(month).split(' ')[0]}
+                      </button>
+                      {month === today.slice(0, 7) && <span aria-current="date" className="sr-only">Today: {today}</span>}
+                    </div>
+                  );
+                })}
+                {yearTodayMarker(true)}
+              </div>
+            ) : days.map((date) => {
               const day = formatDay(date);
               const weekday = new Date(`${date}T00:00:00Z`).getUTCDay();
               const holidays = holidayByDate.get(date) ?? [];
@@ -824,14 +953,17 @@ export function Widget({ scope, legacyScope }: { scope: string; legacyScope?: st
                 <div
                   aria-label={`${date}${holidays.length ? `, holiday: ${holidays.join(', ')}` : ''}`}
                   aria-current={date === today ? 'date' : undefined}
-                  className={`timeline__day-header${weekday === 0 || weekday === 6 ? ' is-weekend' : ''}${holidays.length ? ' is-holiday' : ''}${date === today ? ' is-today' : ''}`}
+                  className={`timeline__day-header${holidays.length ? ' timeline__tooltip-anchor' : ''}${weekday === 0 || weekday === 6 ? ' is-weekend' : ''}${holidays.length ? ' is-holiday' : ''}${date === today ? ' is-today' : ''}`}
                   key={date}
+                  onFocus={holidays.length ? (event) => positionTimelineTooltip(event.currentTarget) : undefined}
+                  onMouseEnter={holidays.length ? (event) => positionTimelineTooltip(event.currentTarget) : undefined}
                   role="columnheader"
-                  title={holidays.join(', ')}
+                  tabIndex={holidays.length ? 0 : undefined}
                 >
                   <span>{day.weekday}</span>
                   <strong>{day.number}</strong>
                   {holidays.length > 0 && <i aria-hidden="true" className="holiday-dot" />}
+                  {holidays.length > 0 && <span aria-hidden="true" className="timeline__tooltip">{`${formatDate(date)}\nPublic holiday: ${holidays.join(', ')}`}</span>}
                 </div>
               );
             })}
@@ -844,22 +976,49 @@ export function Widget({ scope, legacyScope }: { scope: string; legacyScope?: st
                   <span>{name}</span>
                   {!employeeById.has(memberId) && <small>Not in directory</small>}
                 </div>
-                {days.map((date) => {
+                {period === 'year' ? (
+                  <div aria-colspan={months.length} aria-label={`${name}, ${rangeLabel} leave periods`} className="timeline__year-track" role="gridcell">
+                    {yearSegments(memberId).map((segment) => {
+                      const { start, end } = segment.leave;
+                      const description = `${start}${end === start ? '' : ` to ${end}`}: ${segment.leave.label} (${segment.leave.status})`;
+                      return (
+                        <span
+                          aria-label={`${name}, ${description}`}
+                          className={`timeline__year-bar timeline__tooltip-anchor timeline__year-bar--${segment.leave.status}`}
+                          key={segment.startIndex}
+                          onFocus={(event) => positionTimelineTooltip(event.currentTarget)}
+                          onMouseEnter={(event) => positionTimelineTooltip(event.currentTarget)}
+                          role="img"
+                          style={{
+                            left: `${segment.startIndex / days.length * 100}%`,
+                            width: `${(segment.endIndex - segment.startIndex + 1) / days.length * 100}%`,
+                          }}
+                          tabIndex={0}
+                        >
+                          <span aria-hidden="true" className="timeline__tooltip">{description}</span>
+                        </span>
+                      );
+                    })}
+                    {yearTodayMarker()}
+                  </div>
+                ) : days.map((date) => {
                   const leave = leaveFor(memberId, date);
                   const weekday = new Date(`${date}T00:00:00Z`).getUTCDay();
                   return (
                     <div
-                      aria-label={`${name}, ${date}: ${leave ? leave.status : mode === 'everyone' ? 'no leave shown' : 'available'}`}
-                      className={`timeline__cell${weekday === 0 || weekday === 6 ? ' is-weekend' : ''}${holidayByDate.has(date) ? ' is-holiday' : ''}${date === today ? ' is-today' : ''}`}
+                      aria-label={`${name}, ${date}: ${leave ? `${leave.status}, ${leave.label}` : mode === 'everyone' ? 'no leave shown' : 'available'}`}
+                      className={`timeline__cell${leave ? ' timeline__tooltip-anchor' : ''}${weekday === 0 || weekday === 6 ? ' is-weekend' : ''}${holidayByDate.has(date) ? ' is-holiday' : ''}${date === today ? ' is-today' : ''}`}
                       key={`${memberId}-${date}`}
+                      onFocus={leave ? (event) => positionTimelineTooltip(event.currentTarget) : undefined}
+                      onMouseEnter={leave ? (event) => positionTimelineTooltip(event.currentTarget) : undefined}
                       role="gridcell"
-                      title={leave?.label || undefined}
+                      tabIndex={leave ? 0 : undefined}
                     >
                       {leave && (
-                        <span className={`leave-block leave-block--${leave.status}`}>
-                          <span aria-hidden="true">{leave.status === 'approved' ? 'A' : 'P'}</span>
-                          <span className="sr-only">{leave.label || leave.status}</span>
-                        </span>
+                        <>
+                          <span aria-hidden="true" className={`leave-block leave-block--${leave.status}`}>{leave.status === 'approved' ? 'A' : 'P'}</span>
+                          <span aria-hidden="true" className="timeline__tooltip">{`${date}: ${leave.label} (${leave.status})`}</span>
+                        </>
                       )}
                     </div>
                   );
@@ -867,7 +1026,7 @@ export function Widget({ scope, legacyScope }: { scope: string; legacyScope?: st
               </div>
             );
           })}
-          <div className="timeline__row timeline__row--summary" role="row">
+          {period !== 'year' && <div className="timeline__row timeline__row--summary" role="row">
             <div className="timeline__name" role="rowheader">
               <strong>Daily summary</strong>
             </div>
@@ -885,19 +1044,22 @@ export function Widget({ scope, legacyScope }: { scope: string; legacyScope?: st
               ].join('\n');
               return (
                 <div
-                  aria-label={`${date}: ${approved} confirmed, ${pending} pending${holiday ? `, public holiday: ${holiday.join(', ')}` : ''}`}
-                  className={`timeline__summary-cell${weekday === 0 || weekday === 6 ? ' is-weekend' : ''}${holiday ? ' is-holiday' : ''}${date === today ? ' is-today' : ''}`}
+                  aria-label={`${date}: ${approved} confirmed, ${pending} additional pending${holiday ? `, public holiday: ${holiday.join(', ')}` : ''}`}
+                  className={`timeline__summary-cell timeline__tooltip-anchor${weekday === 0 || weekday === 6 ? ' is-weekend' : ''}${holiday ? ' is-holiday' : ''}${date === today ? ' is-today' : ''}`}
                   key={`summary-${date}`}
+                  onFocus={(event) => positionTimelineTooltip(event.currentTarget)}
+                  onMouseEnter={(event) => positionTimelineTooltip(event.currentTarget)}
                   role="gridcell"
-                  title={summaryDescription}
+                  tabIndex={0}
                 >
                   <b>{approved}</b>
                   <em>{pending}</em>
                   {holiday && <span className="holiday-label">H</span>}
+                  <span aria-hidden="true" className="timeline__tooltip">{summaryDescription}</span>
                 </div>
               );
             })}
-          </div>
+          </div>}
         </div>
       </div>
     );
@@ -1138,7 +1300,7 @@ export function Widget({ scope, legacyScope }: { scope: string; legacyScope?: st
         <div className="widget-heading">
           <p className="hbhr-kicker">HBHR dashboard</p>
           <h2>Team Leave</h2>
-          <p className="widget-subtitle">Monthly leave overview and team overlap.</p>
+          <p className="widget-subtitle">Leave overview and team overlap.</p>
         </div>
         <div className="widget-controls">
           {mode === 'teams' && (
@@ -1193,11 +1355,16 @@ export function Widget({ scope, legacyScope }: { scope: string; legacyScope?: st
             </section>
           )}
           {!legacyRecoveryAvailable && <div className="widget-toolbar">
-            <div className="month-controls" aria-label="Month navigation">
-              <button aria-label="Previous month" onClick={() => setMonth((value) => shiftMonth(value, -1))} type="button">&lt;</button>
-              <strong aria-live="polite">{formatMonth(month)}</strong>
-              <button aria-label="Next month" onClick={() => setMonth((value) => shiftMonth(value, 1))} type="button">&gt;</button>
-              <button onClick={() => setMonth(currentMonth())} type="button">Today</button>
+            <div className="month-controls" aria-label="Period navigation">
+              <button aria-label={`Previous ${period === 'three-months' ? '3 months' : period}`} onClick={() => setAnchorDate((value) => shiftPeriod(value, period, -1))} type="button">&lt;</button>
+              <strong aria-live="polite">{rangeLabel}</strong>
+              <button aria-label={`Next ${period === 'three-months' ? '3 months' : period}`} onClick={() => setAnchorDate((value) => shiftPeriod(value, period, 1))} type="button">&gt;</button>
+              <button onClick={() => setAnchorDate(currentDate())} type="button">Today</button>
+            </div>
+            <div aria-label="Timeline period" className="mode-switch period-switch" role="group">
+              {([['week', 'Week'], ['month', 'Month'], ['three-months', '3 months'], ['year', 'Year']] as const).map(([value, label]) => (
+                <button aria-pressed={period === value} key={value} onClick={() => setPeriod(value)} type="button">{label}</button>
+              ))}
             </div>
             <div className="view-options">
               <label className="checkbox-label">
@@ -1214,7 +1381,7 @@ export function Widget({ scope, legacyScope }: { scope: string; legacyScope?: st
             </div>
           </div>}
 
-          {!legacyRecoveryAvailable && <p className="precision-note" role="note">Daily leave overlap only. A blank cell does not confirm availability. This view does not calculate partial-day hours or staffing capacity.</p>}
+          {!legacyRecoveryAvailable && <p className="precision-note" role="note">{period === 'year' ? 'Year bars show leave by date. Hover or focus a bar for details; open a month for daily counts.' : 'Daily leave overlap only.'} A blank cell does not confirm availability. This view does not calculate partial-day hours or staffing capacity.</p>}
           {!legacyRecoveryAvailable && <p className="refresh-note" aria-live="polite">{formatLastRefreshed(lastRefreshedAt)}</p>}
 
           {!legacyRecoveryAvailable && directoryStatus === 'loading' && <p className="status-message">Refreshing employee directory...</p>}
@@ -1255,7 +1422,7 @@ export function Widget({ scope, legacyScope }: { scope: string; legacyScope?: st
             <section className="empty-state">
               <span aria-hidden="true" className="empty-mark">+</span>
               <h3>No team selected</h3>
-              <p>Create a team or choose one from the selector to see monthly leave overlap.</p>
+              <p>Create a team or choose one from the selector to see leave overlap.</p>
               <button className="primary-button" onClick={(event) => openGroupEditor(event)} type="button">Create your first team</button>
             </section>
           )}
@@ -1274,8 +1441,8 @@ export function Widget({ scope, legacyScope }: { scope: string; legacyScope?: st
             (mode === 'teams' ? Boolean(selectedGroup && selectedGroup.memberIds.length > 0) : directoryStatus === 'ready' || employees.length > 0) && (
             <>
               {mode === 'teams' && <section aria-label="Team summary" className="summary-strip">
-                <div><span>Confirmed away</span><strong>{approvedPeople.size}</strong></div>
-                <div><span>Additional pending</span><strong>{pendingPeople.size}</strong></div>
+                <div><span>{period === 'year' ? 'People with approved leave' : 'Confirmed away'}</span><strong>{approvedPeople.size}</strong></div>
+                <div><span>{period === 'year' ? 'People with additional pending leave' : 'Additional pending'}</span><strong>{pendingPeople.size}</strong></div>
                 <div><span>Warning days</span><strong>{warningDays.length}</strong></div>
               </section>}
               {mode === 'teams' && missingMemberIds.length > 0 && (
@@ -1309,10 +1476,14 @@ export function Widget({ scope, legacyScope }: { scope: string; legacyScope?: st
                   <div className="section-heading">
                     <div>
                       <p className="hbhr-kicker">Calendar dates</p>
-                      <h3 id="month-holidays-title">Holidays in {formatMonth(month)}</h3>
+                      <h3 id="month-holidays-title">Holidays in {rangeLabel}</h3>
                     </div>
                   </div>
-                  <p className="empty-copy">Public holidays are marked H in the calendar. They are not counted as leave.</p>
+                  <p className="empty-copy">
+                    {period === 'year'
+                      ? 'Public holidays are listed below. They are not counted as leave.'
+                      : 'Public holidays are marked H in the calendar. They are not counted as leave.'}
+                  </p>
                   <ul className="holiday-list">
                     {days.filter((date) => holidayByDate.has(date)).map((date) => (
                       <li key={date}>
