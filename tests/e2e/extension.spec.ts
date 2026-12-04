@@ -1,5 +1,6 @@
 import AxeBuilder from '@axe-core/playwright';
 import { copyFile, mkdtemp, rm } from 'node:fs/promises';
+import { createServer } from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -66,6 +67,9 @@ async function preparePackagedExtension(): Promise<string> {
   await copyFile(path.join(sourceDirectory, 'manifest.json'), path.join(packagedExtensionDirectory, 'manifest.json'));
   await copyFile(path.join(sourceDirectory, 'content.js'), path.join(packagedExtensionDirectory, 'content.js'));
   await copyFile(path.join(sourceDirectory, 'transition.js'), path.join(packagedExtensionDirectory, 'transition.js'));
+  for (const name of ['remote-worker.js', 'sharepoint-access.html', 'sharepoint-access.js']) {
+    await copyFile(path.join(sourceDirectory, name), path.join(packagedExtensionDirectory, name));
+  }
   for (const size of [16, 32, 48, 128]) {
     await copyFile(path.join(sourceDirectory, `icon-${size}.png`), path.join(packagedExtensionDirectory, `icon-${size}.png`));
   }
@@ -511,6 +515,54 @@ test('keeps missing company identity on explicit manual fallback', async ({ page
   expect(fixture.profileRequests).toHaveLength(1);
 });
 
+test('persists remote links separately for manual workspaces', async ({ page, context }) => {
+  await installFixtures(page, { profileMode: 'missing-company' });
+  const root = widget(page);
+  const link = 'https://other.sharepoint.com/sites/team/Shared%20Documents/calendar.json';
+  const openManualWorkspace = async (label: string): Promise<void> => {
+    await expect(root.getByRole('heading', { name: 'Account verification needs help' })).toBeVisible();
+    await root.getByText('Use a manual workspace label').click();
+    await root.getByLabel('Manual workspace label').fill(label);
+    await root.getByRole('button', { name: 'Open manual workspace' }).click();
+    await expect(root.getByRole('heading', { name: 'Team Leave', exact: true })).toBeVisible();
+  };
+  await page.goto(`/home${TEAM_LEAVE_HASH}`, { waitUntil: 'domcontentloaded' });
+  await openManualWorkspace('first');
+  await root.getByRole('button', { name: 'Remote file', exact: true }).click();
+  await root.getByRole('button', { name: 'Remote file settings' }).click();
+  await root.getByRole('textbox', { name: 'SharePoint sharing link' }).fill(link);
+  await root.getByRole('button', { name: 'Connect', exact: true }).click();
+  await expect(root.getByRole('alert')).toContainText('Allow SharePoint access');
+  const worker = context.serviceWorkers().find((candidate) => candidate.url().endsWith('/remote-worker.js'));
+  if (!worker) throw new Error('Remote worker did not start.');
+  await worker.evaluate((data) => {
+    Object.defineProperty(chrome.permissions, 'contains', { value: async () => true, configurable: true });
+    globalThis.fetch = async () => {
+      const response = new Response(JSON.stringify(data), { headers: { 'content-type': 'application/json' } });
+      Object.defineProperty(response, 'url', { value: 'https://other.sharepoint.com/file' });
+      return response;
+    };
+  }, {
+    ...calendarFixture(CURRENT_MONTH),
+    coverage: { start: `${CURRENT_MONTH}-02`, end: `${CURRENT_MONTH}-10` },
+    extracted_on: '2026-01-02T03:04:05Z',
+  });
+  await root.getByRole('button', { name: 'Connect', exact: true }).click();
+  await expect(root.getByRole('button', { name: 'Remove saved link' })).toBeVisible();
+  await page.reload();
+  await openManualWorkspace('first');
+  await expect(root.getByRole('button', { name: 'Remote file', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await expect(root.getByText('File coverage:', { exact: false })).toBeVisible();
+  await page.reload();
+  await openManualWorkspace('second');
+  await expect(root.getByRole('button', { name: 'Live HBHR' })).toHaveAttribute('aria-pressed', 'true');
+  await root.getByRole('button', { name: 'Remote file', exact: true }).click();
+  await root.getByRole('button', { name: 'Remote file settings' }).click();
+  await expect(root.getByRole('textbox', { name: 'SharePoint sharing link' })).toBeEnabled();
+  await expect(root.getByRole('textbox', { name: 'SharePoint sharing link' })).toHaveValue('');
+  await expect(root.getByRole('button', { name: 'Remove saved link' })).toHaveCount(0);
+});
+
 test('recovers a legacy workspace only after explicit acceptance', async ({ page }) => {
   await installFixtures(page);
   await seedExtensionStorage(page, { 'hbhr:workspace:hbhr:user:101': legacyWorkspaceFixture() });
@@ -679,6 +731,183 @@ test('opens the everyone overview with an unfiltered calendar and filters the ro
   await root.getByRole('textbox', { name: 'Search employees' }).fill('Ada');
   await expect(root.getByRole('rowheader', { name: 'Ada Lovelace' })).toBeVisible();
   await expect(root.getByRole('rowheader', { name: 'Lin Turing' })).toHaveCount(0);
+});
+
+test('requires SharePoint permission and displays a remote calendar', async ({ page, context }) => {
+  const cdp = await context.newCDPSession(page);
+  await cdp.send('Emulation.setTimezoneOverride', { timezoneId: 'America/Los_Angeles' });
+  await installFixtures(page);
+  await openHome(page);
+  const root = widget(page);
+  const link = 'https://pentahocloud.sharepoint.com/:u:/s/team/file?e=example';
+  await root.getByRole('button', { name: 'Remote file', exact: true }).click();
+  await root.getByRole('button', { name: 'Remote file settings' }).click();
+  await root.getByRole('textbox', { name: 'SharePoint sharing link' }).fill(link);
+  await root.getByRole('button', { name: 'Connect', exact: true }).click();
+  await expect(root.getByRole('alert')).toContainText('Allow SharePoint access, then connect again.');
+  const accessPagePromise = context.waitForEvent('page');
+  await root.getByRole('button', { name: 'Allow SharePoint access' }).click();
+  const accessPage = await accessPagePromise;
+  await expect(accessPage.getByRole('heading', { name: 'Allow SharePoint access' })).toBeVisible();
+  expect(new URL(accessPage.url()).protocol).toBe('chrome-extension:');
+  await accessPage.close();
+  const worker = context.serviceWorkers().find((candidate) => candidate.url().endsWith('/remote-worker.js'));
+  expect(worker).toBeDefined();
+  if (!worker) throw new Error('Remote worker did not start.');
+  await worker.evaluate((data) => {
+    Object.defineProperty(chrome.permissions, 'contains', { value: async () => true, configurable: true });
+    globalThis.fetch = async () => {
+      const response = new Response(JSON.stringify(data), { headers: { 'content-type': 'application/json' } });
+      Object.defineProperty(response, 'url', { value: 'https://pentahocloud.sharepoint.com/file' });
+      return response;
+    };
+  }, {
+    ...calendarFixture(CURRENT_MONTH),
+    coverage: { start: `${CURRENT_MONTH}-02`, end: `${CURRENT_MONTH}-10` },
+    extracted_on: '2026-01-02T03:04:05Z',
+  });
+  await root.getByRole('button', { name: 'Connect', exact: true }).click();
+  await expect(root.getByRole('button', { name: 'Remove saved link' })).toBeVisible();
+  await root.getByRole('dialog', { name: 'Remote file settings' }).getByRole('button', { name: 'Close', exact: true }).click();
+  await expect(root.getByText('File coverage:', { exact: false })).toBeVisible();
+  const status = root.getByRole('region', { name: 'Remote calendar status' });
+  const coverageStart = status.locator(`time[datetime="${CURRENT_MONTH}-02"]`);
+  await expect(coverageStart).toHaveText(new Intl.DateTimeFormat('en-US', { dateStyle: 'medium', timeZone: 'UTC' }).format(new Date(`${CURRENT_MONTH}-02T00:00:00Z`)));
+  const extractionTime = status.locator('time[datetime="2026-01-02T03:04:05Z"]');
+  await expect(extractionTime).toHaveAttribute('datetime', '2026-01-02T03:04:05Z');
+  await expect(extractionTime).toHaveText('Jan 1, 2026, 7:04 PM');
+  await expect(extractionTime).not.toContainText('2026-01-02T03:04:05Z');
+  const refreshLabel = root.getByText(/^Last successful refresh:/);
+  const refreshed = await refreshLabel.textContent();
+  expect(refreshed).not.toBe('Last successful refresh: none');
+  expect(refreshed).toMatch(/^Last successful refresh: .+, \d{1,2}:\d{2} [AP]M$/);
+  await root.getByRole('button', { name: 'Year', exact: true }).click();
+  await root.getByRole('button', { name: 'Next year' }).click();
+  await expect(refreshLabel).toHaveText(refreshed ?? '');
+  await root.getByRole('button', { name: 'Month', exact: true }).click();
+  await root.getByRole('button', { name: 'Today' }).click();
+  await expect(root.getByRole('gridcell', { name: `Ada Lovelace, ${CURRENT_MONTH}-01: outside file coverage` })).toBeVisible();
+  await expect(root.getByRole('gridcell', { name: new RegExp(`Ada Lovelace, ${CURRENT_MONTH}-03: approved`) })).toBeVisible();
+  await root.getByRole('button', { name: 'Live HBHR' }).click();
+  await root.getByRole('button', { name: 'Remote file', exact: true }).click();
+  await expect(root.getByText('File coverage:', { exact: false })).toBeVisible();
+  await root.getByRole('button', { name: 'Remote file settings' }).click();
+  await expect(root.getByRole('textbox', { name: 'SharePoint sharing link' })).toHaveValue(link);
+  await root.getByRole('dialog', { name: 'Remote file settings' }).getByRole('button', { name: 'Close', exact: true }).click();
+  await expect(root.getByText('File coverage:', { exact: false })).toBeVisible();
+  await page.reload();
+  await expect(root.getByRole('button', { name: 'Remote file', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await expect(root.getByText('File coverage:', { exact: false })).toBeVisible();
+  await root.getByRole('button', { name: 'Remote file settings' }).click();
+  await expect(root.getByRole('textbox', { name: 'SharePoint sharing link' })).toHaveValue(link);
+  await root.getByRole('button', { name: 'Remove saved link' }).click();
+  await expect(root.getByRole('textbox', { name: 'SharePoint sharing link' })).toHaveValue('');
+  await page.reload();
+  await expect(root.getByRole('button', { name: 'Remote file', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await root.getByRole('button', { name: 'Remote file settings' }).click();
+  await expect(root.getByRole('textbox', { name: 'SharePoint sharing link' })).toHaveValue('');
+  await root.getByRole('dialog', { name: 'Remote file settings' }).getByRole('button', { name: 'Close', exact: true }).click();
+  await root.getByRole('button', { name: 'Live HBHR' }).click();
+  await page.reload();
+  await expect(root.getByRole('button', { name: 'Live HBHR' })).toHaveAttribute('aria-pressed', 'true');
+});
+
+test('blocks unapproved extension network requests before they reach the host', async ({ page, context }) => {
+  await installFixtures(page);
+  await openHome(page);
+  const root = widget(page);
+  await root.getByRole('button', { name: 'Remote file', exact: true }).click();
+  await root.getByRole('button', { name: 'Remote file settings' }).click();
+  await root.getByRole('textbox', { name: 'SharePoint sharing link' }).fill('https://pentahocloud.sharepoint.com/:u:/s/team/file?e=example');
+  await root.getByRole('button', { name: 'Connect', exact: true }).click();
+  await expect(root.getByRole('alert')).toContainText('Allow SharePoint access');
+  const worker = context.serviceWorkers().find((candidate) => candidate.url().endsWith('/remote-worker.js'));
+  if (!worker) throw new Error('Remote worker did not start.');
+  await worker.evaluate('protectRedirects()');
+
+  const matchedRuleIds = await worker.evaluate(async () => {
+    const urls = [
+      'https://pentahocloud.sharepoint.com/file',
+      'https://other.sharepoint.com/file',
+      'https://other.sharepoint.com.evil.example/file',
+      'http://other.sharepoint.com/file',
+      'https://other.sharepoint.com:8443/file',
+    ];
+    return Promise.all(urls.map(async (url) => {
+      const result = await chrome.declarativeNetRequest.testMatchOutcome({
+        url,
+        initiator: `chrome-extension://${chrome.runtime.id}`,
+        type: 'xmlhttprequest',
+      });
+      return result.matchedRules.map((rule) => rule.ruleId);
+    }));
+  });
+  expect(matchedRuleIds).toEqual([[2], [2], [1], [1], [1]]);
+
+  let requests = 0;
+  const server = createServer((_request, response) => {
+    requests += 1;
+    response.writeHead(200, { 'Access-Control-Allow-Origin': '*' }).end('synthetic');
+  });
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', resolve);
+  });
+  try {
+    const address = server.address();
+    if (!address || typeof address === 'string') throw new Error('Local test server has no port.');
+    const blocked = await worker.evaluate(async (port) => {
+      try {
+        await fetch(`http://127.0.0.1:${port}/`, { signal: AbortSignal.timeout(3000) });
+        return false;
+      } catch {
+        return true;
+      }
+    }, address.port);
+    expect(blocked).toBe(true);
+    expect(requests).toBe(0);
+  } finally {
+    await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+  }
+});
+
+test('requests SharePoint access only from the access page button', async ({ page, context }) => {
+  await installFixtures(page);
+  await openHome(page);
+  const root = widget(page);
+  await root.getByRole('button', { name: 'Remote file settings' }).click();
+  const accessPagePromise = context.waitForEvent('page');
+  await root.getByRole('button', { name: 'Allow SharePoint access' }).click();
+  const accessPage = await accessPagePromise;
+  await accessPage.waitForLoadState();
+  await accessPage.evaluate(() => {
+    Object.defineProperty(chrome.permissions, 'request', {
+      value: async (permission: chrome.permissions.Permissions) => {
+        document.body.dataset.requestedOrigins = JSON.stringify(permission.origins);
+        return true;
+      },
+      configurable: true,
+    });
+  });
+  expect(await accessPage.locator('body').getAttribute('data-requested-origins')).toBeNull();
+  await accessPage.getByRole('button', { name: 'Allow SharePoint access' }).click();
+  await expect(accessPage.locator('body')).toHaveAttribute('data-requested-origins', '["https://*.sharepoint.com/*"]');
+  await expect(accessPage.getByRole('status')).toContainText('Access granted');
+});
+
+test('opens remote settings without switching away from live data', async ({ page }) => {
+  await installFixtures(page);
+  await openHome(page);
+  const root = widget(page);
+  const settings = root.getByRole('button', { name: 'Remote file settings' });
+  await settings.click();
+  const dialog = root.getByRole('dialog', { name: 'Remote file settings' });
+  await expect(dialog.getByRole('textbox', { name: 'SharePoint sharing link' })).toBeVisible();
+  await expect(dialog.getByRole('button', { name: 'Connect and use Remote file' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  await expect(settings).toBeFocused();
+  await expect(root.getByRole('button', { name: 'Live HBHR' })).toHaveAttribute('aria-pressed', 'true');
 });
 
 test('navigates the period views and keeps the year drill-down in Teams', async ({ page }) => {
@@ -1062,7 +1291,7 @@ test('uses sibling-page typography, navy actions and compact native spacing', as
   expect(await title.evaluate(e => getComputedStyle(e).fontSize)).toBe('24px');
   expect(await title.evaluate(e => getComputedStyle(e).color)).toBe('rgb(24, 61, 134)');
   const action = root.getByRole('button', { name: 'Manage teams' });
-  expect(await action.evaluate(e => getComputedStyle(e).borderRadius)).toBe('999px');
+  expect(await action.evaluate(e => getComputedStyle(e).borderRadius)).toBe('0px 20px 20px 0px');
   expect(await root.evaluate(e => getComputedStyle(e).marginTop)).toBe('0px');
   expect(await root.evaluate(e => getComputedStyle(e).paddingTop)).toBe('24px');
   expect(await root.evaluate(e => getComputedStyle(e).paddingLeft)).toBe('18px');
@@ -1079,19 +1308,38 @@ test('aligns team dropdown with header actions rather than its label', async ({ 
   await expect(controls.getByRole('combobox', { name: 'Team' })).toHaveAccessibleName('Team');
   const selector = await controls.getByRole('combobox', { name: 'Team' }).boundingBox();
   expect(selector).not.toBeNull();
-  for (const button of await controls.locator(':scope > button').all()) {
-    const box = await button.boundingBox();
-    expect(box).not.toBeNull();
-    expect(Math.abs(box!.y - selector!.y)).toBeLessThan(1);
-    expect(Math.abs(box!.height - selector!.height)).toBeLessThan(1);
-  }
+  const view = await controls.getByRole('group', { name: 'Leave view' }).boundingBox();
+  expect(view).not.toBeNull();
+  expect(Math.abs(view!.y - selector!.y)).toBeLessThan(1);
+  expect(Math.abs(view!.height - selector!.height)).toBeLessThan(1);
 });
 
-test('places the view selector directly before Refresh in both modes and narrow layouts', async ({ page }) => {
+test('opens team settings from Everyone without changing the view', async ({ page }) => {
+  await installFixtures(page);
+  await openHome(page);
+  const root = widget(page);
+  const gear = root.getByRole('button', { name: 'Manage teams' });
+  const teams = root.getByRole('button', { name: 'Teams', exact: true });
+  const teamsBox = await teams.boundingBox();
+  const gearBox = await gear.boundingBox();
+  expect(teamsBox).not.toBeNull();
+  expect(gearBox).not.toBeNull();
+  expect(gearBox!.x).toBeCloseTo(teamsBox!.x + teamsBox!.width, 0);
+  await gear.click();
+  const dialog = root.getByRole('dialog', { name: 'Create team' });
+  await expect(dialog).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  await expect(gear).toBeFocused();
+  await expect(root.getByRole('button', { name: 'Everyone' })).toHaveAttribute('aria-pressed', 'true');
+});
+
+test('places the calendar source between the view selector and Refresh in both modes and narrow layouts', async ({ page }) => {
   await installFixtures(page);
   await openHome(page);
   const root = widget(page);
   const selector = root.getByRole('group', { name: 'Leave view' });
+  const source = root.getByRole('group', { name: 'Calendar source' });
   const refresh = root.getByRole('button', { name: 'Refresh team leave' });
 
   for (const width of [1280, 390]) {
@@ -1099,11 +1347,20 @@ test('places the view selector directly before Refresh in both modes and narrow 
     for (const mode of ['Everyone', 'Teams']) {
       await root.getByRole('button', { name: mode, exact: true }).click();
       const selectorBox = await selector.boundingBox();
+      const sourceBox = await source.boundingBox();
       const refreshBox = await refresh.boundingBox();
       expect(selectorBox).not.toBeNull();
+      expect(sourceBox).not.toBeNull();
       expect(refreshBox).not.toBeNull();
-      expect(Math.abs(selectorBox!.y - refreshBox!.y)).toBeLessThan(1);
-      expect(refreshBox!.x - (selectorBox!.x + selectorBox!.width)).toBeCloseTo(8, 0);
+      expect(sourceBox!.y).toBeGreaterThanOrEqual(selectorBox!.y - 1);
+      expect(refreshBox!.y).toBeGreaterThanOrEqual(sourceBox!.y - 1);
+      if (Math.abs(selectorBox!.y - sourceBox!.y) < 1) {
+        expect(sourceBox!.x - (selectorBox!.x + selectorBox!.width)).toBeCloseTo(8, 0);
+      }
+      if (Math.abs(sourceBox!.y - refreshBox!.y) < 1) {
+        expect(refreshBox!.x - (sourceBox!.x + sourceBox!.width)).toBeCloseTo(8, 0);
+      }
+      expect(sourceBox!.x + sourceBox!.width).toBeLessThanOrEqual(width);
     }
   }
 });
@@ -1114,6 +1371,9 @@ test('passes axe for extension UI while excluding minimal host-native fixture', 
 
   const results = await new AxeBuilder({ page }).exclude('#native-host-fixture').analyze();
   expect(results.violations).toEqual([]);
+  await widget(page).getByRole('button', { name: 'Remote file settings' }).click();
+  const dialogResults = await new AxeBuilder({ page }).exclude('#native-host-fixture').analyze();
+  expect(dialogResults.violations).toEqual([]);
 });
 
 test('outlines the whole current-day column in light and dark themes', async ({ page }) => {

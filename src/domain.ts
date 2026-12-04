@@ -17,6 +17,7 @@ export interface Preferences {
   pending: boolean;
   threshold: number;
   collapsed: boolean;
+  calendarSource: 'hbhr' | 'remote';
 }
 
 export interface Workspace {
@@ -112,6 +113,7 @@ export function defaultWorkspace(): Workspace {
       pending: false,
       threshold: 3,
       collapsed: false,
+      calendarSource: 'hbhr',
     },
   };
 }

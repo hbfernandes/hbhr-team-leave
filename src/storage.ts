@@ -1,6 +1,7 @@
 import { defaultWorkspace, type Group, type Preferences, type Workspace } from './domain';
 
 const STORAGE_PREFIX = 'hbhr:workspace:';
+const REMOTE_LINK_PREFIX = 'hbhr:remote-link:';
 const MAX_GROUPS = 100;
 const MAX_GROUP_MEMBERS = 1_000;
 const MAX_ID_LENGTH = 128;
@@ -110,12 +111,16 @@ function normalizePreferences(value: unknown, groups: Group[]): Preferences {
   ) {
     throw new Error('Invalid warning threshold.');
   }
+  if (value.calendarSource !== undefined && value.calendarSource !== 'hbhr' && value.calendarSource !== 'remote') {
+    throw new Error('Invalid calendar source.');
+  }
 
   return {
     selectedGroupId: value.selectedGroupId,
     pending: value.pending,
     threshold: value.threshold,
     collapsed: value.collapsed,
+    calendarSource: value.calendarSource ?? 'hbhr',
   };
 }
 
@@ -154,6 +159,42 @@ export function validateWorkspace(value: unknown): Workspace {
 function storageKey(scope: string): string {
   assertScope(scope);
   return `${STORAGE_PREFIX}${scope}`;
+}
+
+function remoteLinkKey(scope: string): string {
+  assertScope(scope);
+  return `${REMOTE_LINK_PREFIX}${scope}`;
+}
+
+function validateRemoteLink(value: unknown): string {
+  assertString(value, 'SharePoint link', 4096);
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    throw new Error('Invalid saved SharePoint link.');
+  }
+  if (url.protocol !== 'https:' || url.port || url.username || url.password ||
+      !/^(?:[a-z0-9-]+\.)*sharepoint\.com$/.test(url.hostname)) {
+    throw new Error('Invalid saved SharePoint link.');
+  }
+  return value;
+}
+
+export async function loadRemoteLink(scope: string): Promise<string | null> {
+  const key = remoteLinkKey(scope);
+  const stored = await chrome.storage.local.get(key);
+  const value = storedValue(stored, key);
+  return value === undefined ? null : validateRemoteLink(value);
+}
+
+export async function saveRemoteLink(scope: string, url: string): Promise<void> {
+  const key = remoteLinkKey(scope);
+  await chrome.storage.local.set({ [key]: validateRemoteLink(url) });
+}
+
+export async function removeRemoteLink(scope: string): Promise<void> {
+  await chrome.storage.local.remove(remoteLinkKey(scope));
 }
 
 export function legacyUserScope(userId: string): string {

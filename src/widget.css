@@ -259,7 +259,9 @@ button:disabled {
 
 .view-actions {
   align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
+  max-width: 100%;
 }
 
 .mode-switch button {
@@ -280,11 +282,38 @@ button:disabled {
   color: #fff;
 }
 
+.mode-switch .mode-settings {
+  align-items: center;
+  display: inline-flex;
+  justify-content: center;
+  padding-inline: 10px;
+}
+
+.mode-switch .mode-settings[data-active="true"] {
+  background: var(--hbhr-accent-strong);
+  color: #fff;
+}
+
 .overview-filters {
   display: grid;
   gap: 12px;
   grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
   margin: 16px 24px;
+}
+
+.calendar-status {
+  margin: 16px 24px;
+}
+
+.calendar-status .refresh-note,
+.calendar-status .status-message {
+  margin-inline: 0;
+  padding-inline: 0;
+}
+
+.calendar-status .precision-note {
+  margin-inline: 0;
+  padding-inline: 8px;
 }
 
 .widget-controls > button,
@@ -553,6 +582,13 @@ button:disabled {
   position: relative;
 }
 
+.timeline__year-unavailable {
+  background: repeating-linear-gradient(135deg, transparent 0 4px, var(--hbhr-line) 4px 6px);
+  height: 100%;
+  position: absolute;
+  top: 0;
+}
+
 .timeline__year-header {
   min-height: 44px;
 }
@@ -751,6 +787,15 @@ button:disabled {
 .is-weekend,
 .is-holiday {
   background: color-mix(in srgb, var(--hbhr-faint) 75%, var(--hbhr-surface));
+}
+
+.timeline__cell.is-unavailable,
+.timeline__summary-cell.is-unavailable {
+  background: repeating-linear-gradient(135deg, var(--hbhr-faint) 0 4px, var(--hbhr-line) 4px 6px);
+}
+
+.timeline__day-header.is-unavailable {
+  text-decoration: line-through;
 }
 
 .timeline__row--header .is-weekend,
@@ -1134,6 +1179,10 @@ button:disabled {
 }
 
 @media (max-width: 620px) {
+  .calendar-status {
+    margin-inline: 15px;
+  }
+
   .widget-header,
   .widget-toolbar,
   .warning-section,

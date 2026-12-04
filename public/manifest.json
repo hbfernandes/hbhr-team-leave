@@ -11,8 +11,15 @@
   },
   "minimum_chrome_version": "120",
   "permissions": [
-    "storage"
+    "storage",
+    "declarativeNetRequest"
   ],
+  "optional_host_permissions": [
+    "https://*.sharepoint.com/*"
+  ],
+  "background": {
+    "service_worker": "remote-worker.js"
+  },
   "content_scripts": [
     {
       "matches": [

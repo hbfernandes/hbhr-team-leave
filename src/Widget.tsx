@@ -25,19 +25,23 @@ import {
   type Workspace,
 } from './domain';
 import { fetchCalendar, fetchCalendarRange, fetchDirectory, fetchEveryoneCalendar } from './adapter';
+import { fetchRemoteCalendar, type RemoteCalendar } from './remote';
 import {
   exportGroups,
   inspectWorkspace,
+  loadRemoteLink,
   mergeGroups,
   parseImport,
   recoverLegacyWorkspace,
+  removeRemoteLink,
+  saveRemoteLink,
   saveWorkspace,
   subscribeWorkspace,
 } from './storage';
 
 type DirectoryStatus = 'idle' | 'loading' | 'ready' | 'error';
 type CalendarStatus = 'idle' | 'loading' | 'ready' | 'stale' | 'error';
-type DialogName = 'groups' | 'import' | 'export' | null;
+type DialogName = 'groups' | 'import' | 'export' | 'remote' | null;
 
 interface GroupDraft {
   id: string | null;
@@ -105,10 +109,22 @@ function formatLastRefreshed(value: string | null): string {
     return 'Last successful refresh: none';
   }
 
-  return `Last successful refresh: ${new Intl.DateTimeFormat(undefined, {
-    dateStyle: 'medium',
-    timeStyle: 'short',
-  }).format(new Date(value))}`;
+  return `Last successful refresh: ${formatTimestamp(value)}`;
+}
+
+function formatTimestamp(value: string): string {
+  return new Intl.DateTimeFormat(undefined, {
+    year: 'numeric',
+    month: 'short',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+  }).format(new Date(value));
+}
+
+function formatCoverageDate(date: string): string {
+  return new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeZone: 'UTC' })
+    .format(new Date(`${date}T00:00:00Z`));
 }
 
 function createGroupId(groups: Group[]): string {
@@ -191,8 +207,26 @@ function WidgetDialog({
   );
 }
 
+function SettingsIcon(): ReactElement {
+  return (
+    <svg aria-hidden="true" fill="none" height="18" viewBox="0 0 24 24" width="18">
+      <path d="M10 2h4l.4 2.1 1.7.7 1.8-1.2 2.5 2.5-1.2 1.8.7 1.7 2.1.4v4l-2.1.4-.7 1.7 1.2 1.8-2.5 2.5-1.8-1.2-1.7.7L14 22h-4l-.4-2.1-1.7-.7-1.8 1.2-2.5-2.5 1.2-1.8-.7-1.7L2 14v-4l2.1-.4.7-1.7-1.2-1.8 2.5-2.5 1.8 1.2 1.7-.7L10 2Z" stroke="currentColor" strokeLinejoin="round" strokeWidth="1.5" />
+      <circle cx="12" cy="12" r="3" stroke="currentColor" strokeWidth="1.5" />
+    </svg>
+  );
+}
+
 export function Widget({ scope, legacyScope }: { scope: string; legacyScope?: string }): ReactElement {
   const [mode, setMode] = useState<'everyone' | 'teams'>('everyone');
+  const [calendarSource, setCalendarSource] = useState<'hbhr' | 'remote'>('hbhr');
+  const [remoteScope, setRemoteScope] = useState('');
+  const [remoteUrl, setRemoteUrl] = useState('');
+  const [savedRemoteUrl, setSavedRemoteUrl] = useState('');
+  const [remoteLinkReadFailed, setRemoteLinkReadFailed] = useState(false);
+  const [remoteLinkLoading, setRemoteLinkLoading] = useState(false);
+  const [remoteCalendar, setRemoteCalendar] = useState<RemoteCalendar | null>(null);
+  const [remoteLoading, setRemoteLoading] = useState(false);
+  const [remoteError, setRemoteError] = useState('');
   const [overviewSearch, setOverviewSearch] = useState('');
   const [overviewDepartment, setOverviewDepartment] = useState('');
   const [overviewManager, setOverviewManager] = useState('');
@@ -232,18 +266,28 @@ export function Widget({ scope, legacyScope }: { scope: string; legacyScope?: st
 
   const directoryRequestId = useRef(0);
   const calendarRequestId = useRef(0);
+  const remoteController = useRef<AbortController | null>(null);
+  const remoteStorageQueue = useRef<Promise<void>>(Promise.resolve());
+  const remoteContext = useRef(0);
+  const remoteScopeContext = useRef(0);
+  const calendarSourceRef = useRef<'hbhr' | 'remote'>('hbhr');
+  const workspaceLoadedRef = useRef(false);
   const calendarKeyRef = useRef('');
   const calendarValueKeyRef = useRef('');
   const calendarValueRef = useRef<CalendarResult | null>(null);
   const saveSequence = useRef(0);
   const saveQueue = useRef<Promise<void>>(Promise.resolve());
+  const pendingWorkspaceSaves = useRef(new Map<string, number>());
   const groupDialogRef = useRef<HTMLDialogElement>(null);
   const importDialogRef = useRef<HTMLDialogElement>(null);
   const exportDialogRef = useRef<HTMLDialogElement>(null);
+  const remoteDialogRef = useRef<HTMLDialogElement>(null);
   const focusReturnRef = useRef<HTMLElement | null>(null);
   const timelineShellRef = useRef<HTMLDivElement>(null);
 
   const selectedGroupId = workspace.preferences.selectedGroupId;
+  const activeSource = calendarSource === 'remote' && remoteScope === scope ? 'remote' : 'hbhr';
+  const remoteSettingsAvailable = activeSource === 'remote' || activeDialog === 'remote';
   const selectedGroup = workspace.groups.find((group) => group.id === selectedGroupId) ?? null;
   const selectedMemberKey = selectedGroup?.memberIds.join(',') ?? '';
   const { start: rangeStart, end: rangeEnd } = periodRange(anchorDate, period);
@@ -251,7 +295,9 @@ export function Widget({ scope, legacyScope }: { scope: string; legacyScope?: st
   const activeCalendarKey = mode === 'everyone'
     ? `${scope}|everyone|${period}|${rangeStart}|${rangeEnd}`
     : `${scope}|teams|${selectedGroup?.id ?? ''}|${period}|${rangeStart}|${rangeEnd}|${selectedMemberKey}`;
-  const displayedCalendar = calendarValueKeyRef.current === activeCalendarKey ? calendar : null;
+  const displayedCalendar = activeSource === 'remote'
+    ? remoteCalendar?.calendar ?? null
+    : calendarValueKeyRef.current === activeCalendarKey ? calendar : null;
   const days = periodDays(rangeStart, rangeEnd);
   const months = periodMonths(rangeStart, rangeEnd);
   const employeeById = new Map(employees.map((employee) => [employee.id, employee]));
@@ -261,7 +307,10 @@ export function Widget({ scope, legacyScope }: { scope: string; legacyScope?: st
 
   useEffect(() => {
     let active = true;
+    remoteContext.current += 1;
+    remoteScopeContext.current += 1;
     setWorkspaceReady(false);
+    workspaceLoadedRef.current = false;
     setLegacyRecoveryAvailable(false);
     setRecoveryBusy(false);
     setWorkspaceScope('');
@@ -272,6 +321,19 @@ export function Widget({ scope, legacyScope }: { scope: string; legacyScope?: st
     setCalendarStatus('idle');
     setCalendarError('');
     setLastRefreshedAt(null);
+    remoteController.current?.abort();
+    remoteController.current = null;
+    setCalendarSource('hbhr');
+    calendarSourceRef.current = 'hbhr';
+    setRemoteScope('');
+    setRemoteUrl('');
+    setSavedRemoteUrl('');
+    setRemoteLinkReadFailed(false);
+    setRemoteLinkLoading(false);
+    setRemoteCalendar(null);
+    setRemoteLoading(false);
+    setRemoteError('');
+    setActiveDialog(null);
     calendarKeyRef.current = '';
     calendarValueKeyRef.current = '';
     calendarValueRef.current = null;
@@ -281,6 +343,15 @@ export function Widget({ scope, legacyScope }: { scope: string; legacyScope?: st
       unsubscribe = subscribeWorkspace(scope, (nextWorkspace) => {
         if (!active) {
           return;
+        }
+        if (pendingWorkspaceSaves.current.has(scope)) {
+          nextWorkspace = {
+            ...nextWorkspace,
+            preferences: { ...nextWorkspace.preferences, calendarSource: calendarSourceRef.current },
+          };
+        }
+        if (workspaceLoadedRef.current) {
+          applyCalendarSource(nextWorkspace.preferences.calendarSource);
         }
         setWorkspace(nextWorkspace);
         setThresholdInput(String(nextWorkspace.preferences.threshold));
@@ -297,6 +368,8 @@ export function Widget({ scope, legacyScope }: { scope: string; legacyScope?: st
           return;
         }
         if (inspection.status === 'valid') {
+          applyCalendarSource(inspection.workspace.preferences.calendarSource);
+          workspaceLoadedRef.current = true;
           setWorkspace(inspection.workspace);
           setThresholdInput(String(inspection.workspace.preferences.threshold));
           setWorkspaceScope(scope);
@@ -304,6 +377,7 @@ export function Widget({ scope, legacyScope }: { scope: string; legacyScope?: st
           return;
         }
         if (inspection.status === 'invalid') {
+          workspaceLoadedRef.current = true;
           setWorkspace(defaultWorkspace());
           setThresholdInput('3');
           setWorkspaceScope(scope);
@@ -312,7 +386,9 @@ export function Widget({ scope, legacyScope }: { scope: string; legacyScope?: st
           return;
         }
         if (!legacyScope) {
+          workspaceLoadedRef.current = true;
           setWorkspace(defaultWorkspace());
+          workspaceLoadedRef.current = true;
           setThresholdInput('3');
           setWorkspaceScope(scope);
           setWorkspaceReady(true);
@@ -327,6 +403,7 @@ export function Widget({ scope, legacyScope }: { scope: string; legacyScope?: st
           return;
         }
         setWorkspace(defaultWorkspace());
+        workspaceLoadedRef.current = true;
         setThresholdInput('3');
         setWorkspaceScope(scope);
         if (legacyInspection.status === 'invalid') {
@@ -347,15 +424,45 @@ export function Widget({ scope, legacyScope }: { scope: string; legacyScope?: st
 
     return () => {
       active = false;
+      remoteContext.current += 1;
+      remoteScopeContext.current += 1;
+      remoteController.current?.abort();
       unsubscribe();
     };
   }, [legacyScope, scope]);
+
+  useEffect(() => {
+    if (!remoteSettingsAvailable) return;
+    let active = true;
+    const context = remoteContext.current;
+    setRemoteLinkLoading(true);
+    setRemoteLinkReadFailed(false);
+    void remoteStorageQueue.current
+      .then(() => loadRemoteLink(scope))
+      .then((url) => {
+        if (!active || remoteContext.current !== context) return;
+        setSavedRemoteUrl(url ?? '');
+        setRemoteUrl(url ?? '');
+        if (url && activeSource === 'remote') void connectRemote(url, false);
+      })
+      .catch(() => {
+        if (active && remoteContext.current === context) {
+          setRemoteLinkReadFailed(true);
+          setRemoteError('Could not load the saved SharePoint link.');
+        }
+      })
+      .finally(() => {
+        if (active && remoteContext.current === context) setRemoteLinkLoading(false);
+      });
+    return () => { active = false; };
+  }, [remoteSettingsAvailable, scope]);
 
   async function handleLegacyRecovery(accept: boolean): Promise<void> {
     if (!legacyScope || recoveryBusy) {
       return;
     }
     if (!accept) {
+      workspaceLoadedRef.current = true;
       setLegacyRecoveryAvailable(false);
       setWorkspace(defaultWorkspace());
       setThresholdInput('3');
@@ -369,24 +476,29 @@ export function Widget({ scope, legacyScope }: { scope: string; legacyScope?: st
     try {
       const result = await recoverLegacyWorkspace(scope, legacyScope, true);
       if (result.status === 'recovered' || result.status === 'destination-exists') {
+        applyCalendarSource(result.workspace.preferences.calendarSource);
+        workspaceLoadedRef.current = true;
         setWorkspace(result.workspace);
         setThresholdInput(String(result.workspace.preferences.threshold));
         setWorkspaceScope(scope);
         setLegacyRecoveryAvailable(false);
         setWorkspaceReady(true);
       } else if (result.status === 'source-invalid') {
+        workspaceLoadedRef.current = true;
         setStorageError('The previous workspace was invalid and could not be recovered. The original entry was kept.');
         setLegacyRecoveryAvailable(false);
         setWorkspace(defaultWorkspace());
         setWorkspaceScope(scope);
         setWorkspaceReady(true);
       } else if (result.status === 'destination-invalid') {
+        workspaceLoadedRef.current = true;
         setStorageError('The verified workspace destination is invalid. No legacy data was copied.');
         setLegacyRecoveryAvailable(false);
         setWorkspace(defaultWorkspace());
         setWorkspaceScope(scope);
         setWorkspaceReady(true);
       } else {
+        workspaceLoadedRef.current = true;
         setStorageError('The previous workspace is no longer available. The original entry was kept.');
         setLegacyRecoveryAvailable(false);
         setWorkspace(defaultWorkspace());
@@ -394,6 +506,7 @@ export function Widget({ scope, legacyScope }: { scope: string; legacyScope?: st
         setWorkspaceReady(true);
       }
     } catch (error) {
+      workspaceLoadedRef.current = true;
       setStorageError(`Could not recover the previous workspace: ${errorMessage(error, 'storage error')} The original entry was kept.`);
       setLegacyRecoveryAvailable(false);
       setWorkspace(defaultWorkspace());
@@ -442,12 +555,11 @@ export function Widget({ scope, legacyScope }: { scope: string; legacyScope?: st
 
     if (keyChanged) {
       setCalendar(null);
-      setLastRefreshedAt(null);
       calendarValueKeyRef.current = '';
       calendarValueRef.current = null;
     }
 
-    if (workspaceScope !== scope || !workspaceReady || (mode === 'teams' && (!group || memberIds.length === 0))) {
+    if (activeSource !== 'hbhr' || workspaceScope !== scope || !workspaceReady || (mode === 'teams' && (!group || memberIds.length === 0))) {
       controller.abort();
       setCalendarStatus('idle');
       setCalendarError('');
@@ -495,6 +607,7 @@ export function Widget({ scope, legacyScope }: { scope: string; legacyScope?: st
     return () => controller.abort();
   }, [
     calendarRefresh,
+    activeSource,
     mode,
     period,
     rangeStart,
@@ -511,6 +624,7 @@ export function Widget({ scope, legacyScope }: { scope: string; legacyScope?: st
       ['groups', groupDialogRef.current],
       ['import', importDialogRef.current],
       ['export', exportDialogRef.current],
+      ['remote', remoteDialogRef.current],
     ];
 
     for (const [name, dialog] of dialogs) {
@@ -542,6 +656,7 @@ export function Widget({ scope, legacyScope }: { scope: string; legacyScope?: st
 
   function persistWorkspace(nextWorkspace: Workspace): void {
     const sequence = ++saveSequence.current;
+    pendingWorkspaceSaves.current.set(scope, (pendingWorkspaceSaves.current.get(scope) ?? 0) + 1);
     saveQueue.current = saveQueue.current
       .catch(() => undefined)
       .then(() => saveWorkspace(scope, nextWorkspace))
@@ -556,7 +671,12 @@ export function Widget({ scope, legacyScope }: { scope: string; legacyScope?: st
             setStorageError(`Could not save team settings: ${errorMessage(error, 'storage error')}`);
           }
         },
-      );
+      )
+      .finally(() => {
+        const remaining = (pendingWorkspaceSaves.current.get(scope) ?? 1) - 1;
+        if (remaining === 0) pendingWorkspaceSaves.current.delete(scope);
+        else pendingWorkspaceSaves.current.set(scope, remaining);
+      });
   }
 
   function commitWorkspace(nextWorkspace: Workspace): void {
@@ -576,6 +696,14 @@ export function Widget({ scope, legacyScope }: { scope: string; legacyScope?: st
   }
 
   function closeDialog(): void {
+    if (activeDialog === 'remote' && activeSource !== 'remote') {
+      remoteContext.current += 1;
+      setRemoteUrl('');
+      setSavedRemoteUrl('');
+      setRemoteLinkReadFailed(false);
+      setRemoteLinkLoading(false);
+      setRemoteError('');
+    }
     setActiveDialog(null);
     window.setTimeout(() => {
       const target = focusReturnRef.current;
@@ -583,6 +711,14 @@ export function Widget({ scope, legacyScope }: { scope: string; legacyScope?: st
         target.focus();
       }
     }, 0);
+  }
+
+  function openRemoteSettings(event: MouseEvent<HTMLButtonElement>): void {
+    rememberFocus(event);
+    if (activeSource !== 'remote') {
+      setRemoteLinkLoading(true);
+    }
+    setActiveDialog('remote');
   }
 
   function openGroupEditor(event: MouseEvent<HTMLButtonElement>, group?: Group): void {
@@ -756,7 +892,129 @@ export function Widget({ scope, legacyScope }: { scope: string; legacyScope?: st
 
   function handleRefresh(): void {
     setDirectoryRefresh((value) => value + 1);
-    setCalendarRefresh((value) => value + 1);
+    if (activeSource === 'remote') {
+      if (remoteUrl.trim()) void connectRemote(remoteUrl);
+      else setRemoteError('Enter a SharePoint sharing link before refreshing.');
+    } else {
+      setCalendarRefresh((value) => value + 1);
+    }
+  }
+
+  function applyCalendarSource(source: 'hbhr' | 'remote', preserveRemoteSettings = false): void {
+    if (source === calendarSourceRef.current) return;
+    calendarSourceRef.current = source;
+    remoteContext.current += 1;
+    remoteController.current?.abort();
+    remoteController.current = null;
+    if (!preserveRemoteSettings) {
+      setRemoteUrl('');
+      setSavedRemoteUrl('');
+      setRemoteLinkReadFailed(false);
+      setRemoteLinkLoading(source === 'remote');
+    }
+    setRemoteCalendar(null);
+    setRemoteLoading(false);
+    setRemoteError('');
+    setLastRefreshedAt(null);
+    setRemoteScope(source === 'remote' ? scope : '');
+    setCalendarSource(source);
+  }
+
+  function changeCalendarSource(source: 'hbhr' | 'remote', preserveRemoteSettings = false): void {
+    if (source === calendarSourceRef.current) return;
+    applyCalendarSource(source, preserveRemoteSettings);
+    updatePreferences({ calendarSource: source });
+  }
+
+  async function connectRemote(url: string, persistLink = true): Promise<void> {
+    const context = remoteContext.current;
+    const scopeContext = remoteScopeContext.current;
+    remoteController.current?.abort();
+    const controller = new AbortController();
+    remoteController.current = controller;
+    setRemoteCalendar(null);
+    setRemoteLoading(true);
+    setRemoteError('');
+    try {
+      const result = await fetchRemoteCalendar(url.trim(), controller.signal);
+      if (!controller.signal.aborted && remoteController.current === controller) {
+        setRemoteCalendar(result);
+        setLastRefreshedAt(new Date().toISOString());
+        if (persistLink) {
+          let saved = false;
+          const save = remoteStorageQueue.current.then(async () => {
+            if (!controller.signal.aborted) {
+              await saveRemoteLink(scope, url.trim());
+              saved = true;
+            }
+          });
+          remoteStorageQueue.current = save.catch(() => undefined);
+          try {
+            await save;
+            if (saved && remoteContext.current === context) {
+              setSavedRemoteUrl(url.trim());
+              setRemoteLinkReadFailed(false);
+            }
+          } catch {
+            if (remoteContext.current === context) {
+              setRemoteError('Could not save the SharePoint link.');
+            } else if (remoteScopeContext.current === scopeContext) {
+              setStorageError('Could not save the SharePoint link.');
+            }
+          }
+        }
+      }
+    } catch (error) {
+      if (!controller.signal.aborted && remoteController.current === controller) {
+        setRemoteError(errorMessage(error, 'Could not load the remote calendar.'));
+      }
+    } finally {
+      if (!controller.signal.aborted && remoteController.current === controller) {
+        setRemoteLoading(false);
+        remoteController.current = null;
+      }
+    }
+  }
+
+  async function forgetRemoteLink(): Promise<void> {
+    const context = remoteContext.current;
+    const scopeContext = remoteScopeContext.current;
+    remoteController.current?.abort();
+    remoteController.current = null;
+    setRemoteLoading(false);
+    setRemoteLinkLoading(true);
+    setRemoteError('');
+    const remove = remoteStorageQueue.current.then(() => removeRemoteLink(scope));
+    remoteStorageQueue.current = remove.catch(() => undefined);
+    try {
+      await remove;
+      if (remoteContext.current === context) {
+        setSavedRemoteUrl('');
+        setRemoteLinkReadFailed(false);
+        setRemoteUrl('');
+        setRemoteCalendar(null);
+        if (activeSource === 'remote') setLastRefreshedAt(null);
+      }
+    } catch {
+      if (remoteContext.current === context) {
+        setRemoteError('Could not remove the saved SharePoint link.');
+      } else if (remoteScopeContext.current === scopeContext) {
+        setStorageError('Could not remove the saved SharePoint link.');
+      }
+    } finally {
+      if (remoteContext.current === context) setRemoteLinkLoading(false);
+    }
+  }
+
+  async function openSharePointAccess(): Promise<void> {
+    try {
+      const response: unknown = await chrome.runtime.sendMessage({ type: 'open-sharepoint-access' });
+      if (!response || typeof response !== 'object' || !('ok' in response) || response.ok !== true) {
+        throw new Error('Could not open the SharePoint access page.');
+      }
+    } catch {
+      setRemoteError('Could not open the SharePoint access page.');
+    }
   }
 
   const visibleEmployees = employees.filter((employee) => {
@@ -789,14 +1047,18 @@ export function Widget({ scope, legacyScope }: { scope: string; legacyScope?: st
     ),
   ];
   const timelineMemberIds = mode === 'everyone' ? overviewMemberIds : selectedGroup?.memberIds ?? [];
+  const isCovered = (date: string): boolean => activeSource !== 'remote' ||
+    (remoteCalendar !== null && dateInRange(date, remoteCalendar.coverage.start, remoteCalendar.coverage.end));
+  const partialCoverage = activeSource === 'remote' && remoteCalendar !== null &&
+    (rangeStart < remoteCalendar.coverage.start || rangeEnd > remoteCalendar.coverage.end);
   const overlapRows = displayedCalendar
-    ? overlaps(days, displayedCalendar.leaves, timelineMemberIds)
+    ? overlaps(days.filter(isCovered), displayedCalendar.leaves, timelineMemberIds)
     : [];
   const overlapByDate = new Map(overlapRows.map((row) => [row.date, row]));
   const holidayByDate = new Map<string, string[]>();
   for (const holiday of displayedCalendar?.holidays ?? []) {
     for (const date of days) {
-      if (dateInRange(date, holiday.start, holiday.end)) {
+      if (isCovered(date) && dateInRange(date, holiday.start, holiday.end)) {
         holidayByDate.set(date, [...(holidayByDate.get(date) ?? []), holiday.label]);
       }
     }
@@ -827,6 +1089,7 @@ export function Widget({ scope, legacyScope }: { scope: string; legacyScope?: st
   }
 
   function leaveFor(memberId: string, date: string): { id: string; start: string; end: string; status: 'approved' | 'pending'; label: string } | null {
+    if (!isCovered(date)) return null;
     const leaves = (leavesByMember.get(memberId) ?? []).filter(
       (leave) => dateInRange(date, leave.start, leave.end),
     );
@@ -863,6 +1126,24 @@ export function Widget({ scope, legacyScope }: { scope: string; legacyScope?: st
         style={{ left: `${todayIndex / days.length * 100}%`, width: `${100 / days.length}%` }}
       />
     );
+  }
+
+  function yearUncovered(): ReactElement[] {
+    const segments: Array<{ start: number; end: number }> = [];
+    days.forEach((date, index) => {
+      if (isCovered(date)) return;
+      const previous = segments.at(-1);
+      if (previous && previous.end === index - 1) previous.end = index;
+      else segments.push({ start: index, end: index });
+    });
+    return segments.map(({ start, end }) => (
+      <span
+        aria-hidden="true"
+        className="timeline__year-unavailable"
+        key={start}
+        style={{ left: `${start / days.length * 100}%`, width: `${(end - start + 1) / days.length * 100}%` }}
+      />
+    ));
   }
 
   function positionTimelineTooltip(anchor: HTMLElement): void {
@@ -949,11 +1230,12 @@ export function Widget({ scope, legacyScope }: { scope: string; legacyScope?: st
               const day = formatDay(date);
               const weekday = new Date(`${date}T00:00:00Z`).getUTCDay();
               const holidays = holidayByDate.get(date) ?? [];
+              const unavailable = !isCovered(date);
               return (
                 <div
-                  aria-label={`${date}${holidays.length ? `, holiday: ${holidays.join(', ')}` : ''}`}
+                  aria-label={`${date}${unavailable ? ', outside file coverage' : ''}${holidays.length ? `, holiday: ${holidays.join(', ')}` : ''}`}
                   aria-current={date === today ? 'date' : undefined}
-                  className={`timeline__day-header${holidays.length ? ' timeline__tooltip-anchor' : ''}${weekday === 0 || weekday === 6 ? ' is-weekend' : ''}${holidays.length ? ' is-holiday' : ''}${date === today ? ' is-today' : ''}`}
+                  className={`timeline__day-header${holidays.length ? ' timeline__tooltip-anchor' : ''}${weekday === 0 || weekday === 6 ? ' is-weekend' : ''}${holidays.length ? ' is-holiday' : ''}${unavailable ? ' is-unavailable' : ''}${date === today ? ' is-today' : ''}`}
                   key={date}
                   onFocus={holidays.length ? (event) => positionTimelineTooltip(event.currentTarget) : undefined}
                   onMouseEnter={holidays.length ? (event) => positionTimelineTooltip(event.currentTarget) : undefined}
@@ -978,6 +1260,7 @@ export function Widget({ scope, legacyScope }: { scope: string; legacyScope?: st
                 </div>
                 {period === 'year' ? (
                   <div aria-colspan={months.length} aria-label={`${name}, ${rangeLabel} leave periods`} className="timeline__year-track" role="gridcell">
+                    {yearUncovered()}
                     {yearSegments(memberId).map((segment) => {
                       const { start, end } = segment.leave;
                       const description = `${start}${end === start ? '' : ` to ${end}`}: ${segment.leave.label} (${segment.leave.status})`;
@@ -1003,11 +1286,12 @@ export function Widget({ scope, legacyScope }: { scope: string; legacyScope?: st
                   </div>
                 ) : days.map((date) => {
                   const leave = leaveFor(memberId, date);
+                  const unavailable = !isCovered(date);
                   const weekday = new Date(`${date}T00:00:00Z`).getUTCDay();
                   return (
                     <div
-                      aria-label={`${name}, ${date}: ${leave ? `${leave.status}, ${leave.label}` : mode === 'everyone' ? 'no leave shown' : 'available'}`}
-                      className={`timeline__cell${leave ? ' timeline__tooltip-anchor' : ''}${weekday === 0 || weekday === 6 ? ' is-weekend' : ''}${holidayByDate.has(date) ? ' is-holiday' : ''}${date === today ? ' is-today' : ''}`}
+                      aria-label={`${name}, ${date}: ${unavailable ? 'outside file coverage' : leave ? `${leave.status}, ${leave.label}` : mode === 'everyone' ? 'no leave shown' : 'available'}`}
+                      className={`timeline__cell${leave ? ' timeline__tooltip-anchor' : ''}${weekday === 0 || weekday === 6 ? ' is-weekend' : ''}${holidayByDate.has(date) ? ' is-holiday' : ''}${unavailable ? ' is-unavailable' : ''}${date === today ? ' is-today' : ''}`}
                       key={`${memberId}-${date}`}
                       onFocus={leave ? (event) => positionTimelineTooltip(event.currentTarget) : undefined}
                       onMouseEnter={leave ? (event) => positionTimelineTooltip(event.currentTarget) : undefined}
@@ -1031,6 +1315,7 @@ export function Widget({ scope, legacyScope }: { scope: string; legacyScope?: st
               <strong>Daily summary</strong>
             </div>
             {days.map((date) => {
+              const unavailable = !isCovered(date);
               const row = overlapByDate.get(date);
               const holiday = holidayByDate.get(date);
               const weekday = new Date(`${date}T00:00:00Z`).getUTCDay();
@@ -1038,22 +1323,20 @@ export function Widget({ scope, legacyScope }: { scope: string; legacyScope?: st
               const pending = row?.pending.length ?? 0;
               const summaryDescription = [
                 formatDate(date),
-                `${approved} approved leave`,
-                `${pending} additional pending requests`,
+                ...(unavailable ? ['Outside file coverage'] : [`${approved} approved leave`, `${pending} additional pending requests`]),
                 ...(holiday ? [`H: ${holiday.join(', ')} (public holiday, not leave)`] : []),
               ].join('\n');
               return (
                 <div
-                  aria-label={`${date}: ${approved} confirmed, ${pending} additional pending${holiday ? `, public holiday: ${holiday.join(', ')}` : ''}`}
-                  className={`timeline__summary-cell timeline__tooltip-anchor${weekday === 0 || weekday === 6 ? ' is-weekend' : ''}${holiday ? ' is-holiday' : ''}${date === today ? ' is-today' : ''}`}
+                  aria-label={unavailable ? `${date}: outside file coverage` : `${date}: ${approved} confirmed, ${pending} additional pending${holiday ? `, public holiday: ${holiday.join(', ')}` : ''}`}
+                  className={`timeline__summary-cell timeline__tooltip-anchor${weekday === 0 || weekday === 6 ? ' is-weekend' : ''}${holiday ? ' is-holiday' : ''}${unavailable ? ' is-unavailable' : ''}${date === today ? ' is-today' : ''}`}
                   key={`summary-${date}`}
                   onFocus={(event) => positionTimelineTooltip(event.currentTarget)}
                   onMouseEnter={(event) => positionTimelineTooltip(event.currentTarget)}
                   role="gridcell"
                   tabIndex={0}
                 >
-                  <b>{approved}</b>
-                  <em>{pending}</em>
+                  {unavailable ? <span aria-hidden="true">–</span> : <><b>{approved}</b><em>{pending}</em></>}
                   {holiday && <span className="holiday-label">H</span>}
                   <span aria-hidden="true" className="timeline__tooltip">{summaryDescription}</span>
                 </div>
@@ -1294,8 +1577,56 @@ export function Widget({ scope, legacyScope }: { scope: string; legacyScope?: st
     );
   }
 
+  function renderRemoteDialog(): ReactElement {
+    return (
+      <WidgetDialog
+        description="Configure the SharePoint file used for the remote calendar."
+        dialogRef={remoteDialogRef}
+        id="remote-dialog"
+        onCancel={closeDialog}
+        title="Remote file settings"
+      >
+        <form className="dialog-form" onSubmit={(event) => {
+          event.preventDefault();
+          if (activeSource !== 'remote') changeCalendarSource('remote', true);
+          void connectRemote(remoteUrl);
+        }}>
+          <label className="field-label" htmlFor="remote-calendar-url">SharePoint sharing link
+            <input
+              autoComplete="off"
+              data-dialog-autofocus={remoteLinkLoading ? undefined : true}
+              disabled={remoteLinkLoading}
+              id="remote-calendar-url"
+              onChange={(event) => {
+                remoteController.current?.abort();
+                remoteController.current = null;
+                setRemoteUrl(event.target.value);
+                setRemoteCalendar(null);
+                setRemoteLoading(false);
+                setRemoteError('');
+                if (activeSource === 'remote') setLastRefreshedAt(null);
+              }}
+              required
+              type="url"
+              value={remoteUrl}
+            />
+          </label>
+          <p className="precision-note">Allow SharePoint access, then enter the link and select Connect. A successful link is saved on this browser for this workspace. The file may contain employees and leave outside your HBHR directory. File access is separate from HBHR access.</p>
+          {remoteLoading && <p className="status-message">Loading remote calendar...</p>}
+          {remoteError && <p className="status-message status-message--error" role="alert">{remoteError}</p>}
+          <div className="dialog-actions">
+            <button data-dialog-autofocus={remoteLinkLoading ? true : undefined} onClick={() => void openSharePointAccess()} type="button">Allow SharePoint access</button>
+            {(savedRemoteUrl || remoteLinkReadFailed) && <button disabled={remoteLinkLoading} onClick={() => void forgetRemoteLink()} type="button">Remove saved link</button>}
+            <button disabled={remoteLoading || remoteLinkLoading} type="submit">{activeSource === 'remote' ? 'Connect' : 'Connect and use Remote file'}</button>
+            <button onClick={closeDialog} type="button">Close</button>
+          </div>
+        </form>
+      </WidgetDialog>
+    );
+  }
+
   return (
-    <article aria-busy={directoryStatus === 'loading' || calendarStatus === 'loading'} className="hbhr-team-widget">
+    <article aria-busy={directoryStatus === 'loading' || calendarStatus === 'loading' || remoteLoading} className="hbhr-team-widget">
       <header className="widget-header">
         <div className="widget-heading">
           <p className="hbhr-kicker">HBHR dashboard</p>
@@ -1304,7 +1635,6 @@ export function Widget({ scope, legacyScope }: { scope: string; legacyScope?: st
         </div>
         <div className="widget-controls">
           {mode === 'teams' && (
-            <>
               <div className="team-select-label">
                 <select
                   aria-label="Team"
@@ -1316,15 +1646,43 @@ export function Widget({ scope, legacyScope }: { scope: string; legacyScope?: st
                   {workspace.groups.map((group) => <option key={group.id} value={group.id}>{group.name} ({group.memberIds.length})</option>)}
                 </select>
               </div>
-              <button onClick={(event) => openGroupEditor(event, selectedGroup ?? undefined)} type="button">Manage teams</button>
-            </>
           )}
           <div className="view-actions">
             <div aria-label="Leave view" className="mode-switch" role="group">
               <button aria-pressed={mode === 'everyone'} onClick={() => setMode('everyone')} type="button">Everyone</button>
               <button aria-pressed={mode === 'teams'} onClick={() => setMode('teams')} type="button">Teams</button>
+              <button
+                aria-controls="team-dialog"
+                aria-haspopup="dialog"
+                aria-label="Manage teams"
+                className="mode-settings"
+                data-active={mode === 'teams'}
+                disabled={!workspaceReady || workspaceScope !== scope || legacyRecoveryAvailable}
+                onClick={(event) => openGroupEditor(event, selectedGroup ?? undefined)}
+                title="Manage teams"
+                type="button"
+              >
+                <SettingsIcon />
+              </button>
             </div>
-            <button aria-label="Refresh team leave" disabled={directoryStatus === 'loading' || calendarStatus === 'loading'} onClick={handleRefresh} type="button">
+            {!legacyRecoveryAvailable && <div aria-label="Calendar source" className="mode-switch source-switch" role="group">
+              <button aria-pressed={activeSource === 'hbhr'} disabled={!workspaceReady || workspaceScope !== scope} onClick={() => changeCalendarSource('hbhr')} type="button">Live HBHR</button>
+              <button aria-pressed={activeSource === 'remote'} disabled={!workspaceReady || workspaceScope !== scope} onClick={() => changeCalendarSource('remote')} type="button">Remote file</button>
+              <button
+                aria-controls="remote-dialog"
+                aria-haspopup="dialog"
+                aria-label="Remote file settings"
+                className="mode-settings"
+                data-active={activeSource === 'remote'}
+                disabled={!workspaceReady || workspaceScope !== scope}
+                onClick={openRemoteSettings}
+                title="Remote file settings"
+                type="button"
+              >
+                <SettingsIcon />
+              </button>
+            </div>}
+            <button aria-label="Refresh team leave" disabled={directoryStatus === 'loading' || calendarStatus === 'loading' || remoteLoading || remoteLinkLoading} onClick={handleRefresh} type="button">
               Refresh
             </button>
           </div>
@@ -1381,12 +1739,23 @@ export function Widget({ scope, legacyScope }: { scope: string; legacyScope?: st
             </div>
           </div>}
 
-          {!legacyRecoveryAvailable && <p className="precision-note" role="note">{period === 'year' ? 'Year bars show leave by date. Hover or focus a bar for details; open a month for daily counts.' : 'Daily leave overlap only.'} A blank cell does not confirm availability. This view does not calculate partial-day hours or staffing capacity.</p>}
-          {!legacyRecoveryAvailable && <p className="refresh-note" aria-live="polite">{formatLastRefreshed(lastRefreshedAt)}</p>}
+          {!legacyRecoveryAvailable && <div className="calendar-status">
+            {activeSource === 'remote' && <section aria-label="Remote calendar status">
+                {remoteCalendar && <p className="refresh-note" role="status">
+                  File coverage: <time dateTime={remoteCalendar.coverage.start}>{formatCoverageDate(remoteCalendar.coverage.start)}</time> to <time dateTime={remoteCalendar.coverage.end}>{formatCoverageDate(remoteCalendar.coverage.end)}</time>. Extracted: <time dateTime={remoteCalendar.extractedOn}>{formatTimestamp(remoteCalendar.extractedOn)}</time>.
+                  {partialCoverage ? ' Some dates are outside file coverage. Summaries and warnings use covered dates only.' : ''}
+                </p>}
+                {!remoteCalendar && !remoteLoading && !remoteLinkLoading && !remoteError && <p className="precision-note">Open Remote file settings to connect a SharePoint file.</p>}
+                {remoteLoading && activeDialog !== 'remote' && <p className="status-message">Loading remote calendar...</p>}
+                {remoteError && activeDialog !== 'remote' && <p className="status-message status-message--error" role="alert">{remoteError}</p>}
+            </section>}
+            <p className="refresh-note" aria-live="polite">{formatLastRefreshed(lastRefreshedAt)}</p>
+          </div>}
+          {!legacyRecoveryAvailable && period === 'year' && <p className="precision-note" role="note">Year bars show leave by date. Hover or focus a bar for details; open a month for daily counts.</p>}
 
           {!legacyRecoveryAvailable && directoryStatus === 'loading' && <p className="status-message">Refreshing employee directory...</p>}
-          {!legacyRecoveryAvailable && calendarStatus === 'loading' && <p className="status-message">Loading {mode === 'everyone' ? 'everyone' : 'team'} calendar...</p>}
-          {!legacyRecoveryAvailable && calendarError && <p className="status-message status-message--error" role="alert">{calendarError}{calendarStatus === 'stale' ? ' Showing the last successful result.' : ''}</p>}
+          {!legacyRecoveryAvailable && activeSource === 'hbhr' && calendarStatus === 'loading' && <p className="status-message">Loading {mode === 'everyone' ? 'everyone' : 'team'} calendar...</p>}
+          {!legacyRecoveryAvailable && activeSource === 'hbhr' && calendarError && <p className="status-message status-message--error" role="alert">{calendarError}{calendarStatus === 'stale' ? ' Showing the last successful result.' : ''}</p>}
 
           {!legacyRecoveryAvailable && !workspaceReady && <section className="empty-state"><h3>Loading saved teams...</h3></section>}
           {!legacyRecoveryAvailable && workspaceReady && mode === 'everyone' && (
@@ -1461,7 +1830,7 @@ export function Widget({ scope, legacyScope }: { scope: string; legacyScope?: st
                   <span>{workspace.preferences.pending ? 'Confirmed + pending' : 'Confirmed only'}</span>
                 </div>
                 {warningDays.length === 0 ? (
-                  <p className="empty-copy">No days meet the current threshold.</p>
+                  <p className="empty-copy">{partialCoverage ? 'No covered days meet the current threshold.' : 'No days meet the current threshold.'}</p>
                 ) : (
                   <ul className="warning-list">
                     {warningDays.map((row) => {
@@ -1507,6 +1876,7 @@ export function Widget({ scope, legacyScope }: { scope: string; legacyScope?: st
       {renderGroupDialog()}
       {renderImportDialog()}
       {renderExportDialog()}
+      {renderRemoteDialog()}
     </article>
   );
 }

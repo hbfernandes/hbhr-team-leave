@@ -8,10 +8,13 @@ import {
   exportGroups,
   inspectWorkspace,
   legacyUserScope,
+  loadRemoteLink,
   loadWorkspace,
   mergeGroups,
   parseImport,
   recoverLegacyWorkspace,
+  removeRemoteLink,
+  saveRemoteLink,
   saveWorkspace,
   subscribeWorkspace,
   validateWorkspace,
@@ -57,6 +60,9 @@ describe('scoped chrome storage CRUD', () => {
     localSet = vi.fn(async (items: Record<string, unknown>) => {
       Object.assign(values, items);
     });
+    const localRemove = vi.fn(async (key: string) => {
+      delete values[key];
+    });
     addListener = vi.fn((listener: Listener) => {
       listeners.push(listener);
     });
@@ -65,7 +71,7 @@ describe('scoped chrome storage CRUD', () => {
     });
     vi.stubGlobal('chrome', {
       storage: {
-        local: { get: localGet, set: localSet },
+        local: { get: localGet, set: localSet, remove: localRemove },
         onChanged: { addListener, removeListener },
       },
     });
@@ -113,6 +119,60 @@ describe('scoped chrome storage CRUD', () => {
     ]);
   });
 
+  it('stores the source per workspace and defaults older preferences to live', async () => {
+    const saved = workspace();
+    saved.preferences.calendarSource = 'remote';
+    await saveWorkspace(companyScope, saved);
+    await expect(loadWorkspace(companyScope)).resolves.toEqual(saved);
+    await expect(loadWorkspace(otherCompanyScope)).resolves.toEqual(defaultWorkspace());
+    await expect(loadWorkspace('hbhr:manual:team')).resolves.toEqual(defaultWorkspace());
+    const { calendarSource: _calendarSource, ...legacyPreferences } = saved.preferences;
+    values[`hbhr:workspace:${scope}`] = { ...saved, preferences: legacyPreferences };
+    await expect(loadWorkspace(scope)).resolves.toEqual({
+      ...saved, preferences: { ...saved.preferences, calendarSource: 'hbhr' },
+    });
+    expect(() => validateWorkspace({
+      ...saved, preferences: { ...saved.preferences, calendarSource: 'invalid' },
+    })).toThrow('Invalid calendar source');
+  });
+
+  it('saves and removes validated links separately for manual and verified workspaces', async () => {
+    const link = 'https://pentahocloud.sharepoint.com/:u:/s/team/file?e=example';
+    const otherLink = 'https://other.sharepoint.com/sites/team/Shared%20Documents/calendar.json#view';
+    await saveRemoteLink(companyScope, link);
+    await saveRemoteLink('hbhr:manual:team', otherLink);
+    await expect(loadRemoteLink(companyScope)).resolves.toBe(link);
+    await expect(loadRemoteLink('hbhr:manual:team')).resolves.toBe(otherLink);
+    await expect(loadRemoteLink('hbhr:manual:other')).resolves.toBeNull();
+    await expect(loadRemoteLink(otherCompanyScope)).resolves.toBeNull();
+    await expect(saveRemoteLink('bad scope', link)).rejects.toThrow('Invalid scope');
+    await expect(saveRemoteLink(companyScope, 'https://example.com/file')).rejects.toThrow('Invalid saved SharePoint link');
+    await removeRemoteLink('hbhr:manual:team');
+    await expect(loadRemoteLink('hbhr:manual:team')).resolves.toBeNull();
+    await expect(loadRemoteLink(companyScope)).resolves.toBe(link);
+    await removeRemoteLink(companyScope);
+    await expect(loadRemoteLink(companyScope)).resolves.toBeNull();
+  });
+
+  it('rejects invalid saved links without discarding them', async () => {
+    const key = `hbhr:remote-link:${companyScope}`;
+    values[key] = 'https://example.com/file';
+    await expect(loadRemoteLink(companyScope)).rejects.toThrow('Invalid saved SharePoint link');
+    expect(values[key]).toBe('https://example.com/file');
+  });
+
+  it.each([
+    'https://user:password@pentahocloud.sharepoint.com/:u:/s/team/file?e=example',
+    'http://other.sharepoint.com/file',
+    'https://other.sharepoint.com.evil.example/file',
+    'https://evilsharepoint.com/file',
+    'https://other.sharepoint.com:8443/file',
+    `https://pentahocloud.sharepoint.com/:u:/s/team/file?e=${'x'.repeat(4096)}`,
+  ])('does not save an unsupported link', async (link) => {
+    await expect(saveRemoteLink(companyScope, link)).rejects.toThrow();
+    expect(localSet).not.toHaveBeenCalled();
+  });
+
   it('falls back to defaults for invalid stored data and rejects invalid scopes', async () => {
     values[`hbhr:workspace:${scope}`] = {
       version: 1,
@@ -142,6 +202,7 @@ describe('scoped chrome storage CRUD', () => {
         pending: true,
         threshold: 5,
         collapsed: true,
+        calendarSource: 'hbhr',
       },
     });
   });

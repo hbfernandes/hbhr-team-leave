@@ -22,6 +22,7 @@ describe('domain date helpers', () => {
         pending: false,
         threshold: 3,
         collapsed: false,
+        calendarSource: 'hbhr',
       },
     });
   });
