@@ -12,7 +12,9 @@
   };
   const update = () => {
     release();
-    if (!['/', '/home', '/home/'].includes(location.pathname) || location.hash !== '#hbhr-team-leave') return;
+    const supportedPath = ['/', '/home', '/home/'].includes(location.pathname) ||
+      location.pathname === '/admin' || location.pathname.startsWith('/admin/');
+    if (!supportedPath || location.hash !== '#hbhr-team-leave') return;
     if (document.querySelector('#hbhr-team-leave-extension')) return;
     document.documentElement.setAttribute(attribute, '');
     // Fail open if HBHR changes its layout or the main script cannot mount.

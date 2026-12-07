@@ -3,8 +3,8 @@ type: runbook
 title: Chrome Web Store setup
 description: Prepare an unlisted store listing, privacy disclosures, assets and safe reviewer access.
 status: stable
-last_reviewed: 2026-12-04
-generated: { by: github-copilot, at: "2026-12-04T18:05:00Z" }
+last_reviewed: 2026-12-07
+generated: { by: github-copilot, at: "2026-12-07T21:36:09Z" }
 ---
 
 # Preconditions
@@ -35,7 +35,7 @@ This runbook provides setup guidance, not confirmation that hosting, reviewer ac
 
 **Short description:**
 
-> Local, read-only team leave timelines and overlap summaries inside your HBHR dashboard.
+> Team leave timelines and optional admin calendar publishing in your HBHR dashboard.
 
 **Full description:**
 
@@ -48,13 +48,14 @@ This runbook provides setup guidance, not confirmation that hosting, reviewer ac
 > • Highlight days when overlapping leave reaches your chosen threshold.
 > • See dated public holidays separately from employee absences.
 > • Optionally connect a remote SharePoint JSON calendar file using opt-in SharePoint access.
+> • In admin mode, publish the admin calendar for the saved export window to a chosen SharePoint JSON file.
 > • Export and import team definitions for authorized sharing with colleagues.
 >
 > Requires an existing account at app.hbhr.io. Uses your current signed-in session and permissions.
 >
-> Read-only: does not create or modify HR records. Shows daily leave overlap, not partial-day hours or staffing capacity.
+> Does not create or modify HBHR records. Publishing replaces the selected SharePoint file. Shows daily leave overlap, not partial-day hours or staffing capacity.
 >
-> Team definitions, preferences (including selected calendar source) and any saved SharePoint link remain in Chrome’s local extension storage. Directory and leave data are processed locally in memory. No advertising, analytics or developer-operated data collection service.
+> Team definitions, preferences and saved SharePoint links remain in Chrome's local extension storage. Directory and leave data are processed in memory; admin publishing writes the returned calendar to your chosen SharePoint file. No advertising, analytics or developer-operated data collection service.
 >
 > Independent companion extension; not affiliated with or endorsed by HealthBoxHR. Screenshots show fictional employees and leave records.
 
@@ -62,15 +63,15 @@ This runbook provides setup guidance, not confirmation that hosting, reviewer ac
 
 ### Single purpose description
 
-> Display an everyone leave overview and custom team leave overlap timelines across week, month, three-month, and year views within the user's signed-in HBHR dashboard, with optional viewing of a user-configured SharePoint JSON calendar file. The extension is read-only and uses the user's existing session permissions.
+> Display team leave timelines in the signed-in HBHR dashboard, with optional viewing of a SharePoint calendar file and user-triggered publishing of the admin calendar to a configured SharePoint file.
 
 ### Storage justification
 
-> The storage permission saves user-created team names, employee member IDs, account-scoping identifiers, display preferences (including the selected calendar source), and any successfully connected SharePoint sharing link in Chrome's local extension storage. This preserves teams, source selection, and settings across page reloads and browser restarts. Directory and leave records are not persisted by the extension. No Chrome sync storage is used.
+> The storage permission saves user-created teams, account-scoping identifiers, preferences, validated reader and publisher SharePoint links, export window settings, and update-in-progress markers in Chrome local storage. A temporary sign-in tab identifier uses session storage. Directory and leave records are not stored in extension storage. No Chrome sync storage is used.
 
 ### Host permission justification
 
-> Content script access is restricted to https://app.hbhr.io/* so the extension can add Team Leave navigation and render its timeline within HBHR. It reads the authenticated profile, employee directory, and calendar through same-origin GET requests using the user's existing signed-in session. Optional host permission for https://*.sharepoint.com/* is requested only after explicit user action on the extension's SharePoint access page if the user chooses to connect a remote SharePoint JSON calendar file, and remains active until revoked in Chrome extension settings or by uninstalling the extension. When fetching a validated SharePoint link, the background service worker uses declarativeNetRequest session rules to block extension-initiated xmlhttprequest redirects outside https://*.sharepoint.com/*. The extension does not inspect or log general browsing, modify HR records, extract credentials, or access unrelated websites.
+> HBHR content scripts add navigation and read the authenticated profile, directory and calendar with same-origin GET requests. Optional SharePoint host permission is requested after user action and remains until revoked or uninstall. The service worker blocks its requests from redirecting outside approved SharePoint hosts. For admin publishing, the scripting permission runs packaged code in a temporary SharePoint tab to validate and replace the selected file. Page-origin requests reject redirects. The extension does not inspect general browsing or modify HBHR records.
 
 ### Remote code
 
@@ -85,12 +86,12 @@ Recommended selections for the current implementation:
 | Personally identifiable information | Yes | Employee names, employee IDs and account identifier |
 | Health information | Yes | Leave types/descriptions can reveal sickness or other health-related absences |
 | Financial and payment information | No | Not used |
-| Authentication information | No | Existing session used without extracting passwords, cookies or tokens |
+| Authentication information | No | Existing session used without reading passwords or cookie values; a write digest is used in memory |
 | Personal communications | No | Not used |
 | Location | Yes | Employee region read for filtering |
 | Web history | No | No browsing-history collection |
 | User activity | No | No activity tracking or interaction logging |
-| Website content | Yes | HBHR directory and calendar content, plus optional SharePoint calendar JSON, read and processed |
+| Website content | Yes | HBHR directory and calendar content and optional SharePoint calendar JSON; admin publishing writes calendar content to the selected file |
 
 These selections disclose local processing, not transmission to the publisher. No backend does not mean no personal-data processing. Reassess when behavior changes; consult the [storage and sharing reference][impl-storage] and current dashboard definitions.
 
@@ -115,7 +116,7 @@ Verify anonymous access and consistency with these disclosures before submission
 3. Navigate to the seeded month specified privately, test period views (**Week**, **Month**, **3 months**, **Year**), enable **Show pending**, and adjust **Warn at**.
 4. Check approved and pending cells, summary tooltips, warning days, and dated holidays.
 5. Use **Manage teams** to verify selected-first ordering, name search, metadata filters, and optional export and import preview.
-6. Optionally open **Remote file settings** to verify the opt-in SharePoint access flow without fetching unconfigured links.
+6. Optionally open **Remote Calendar settings** to verify the opt-in SharePoint access flow without fetching unconfigured links.
 7. Confirm no HR records changed. The offline asset generator is not reviewer access; reviewers need an authorized account on the matched origin.
 
 # Verification

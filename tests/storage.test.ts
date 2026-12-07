@@ -9,12 +9,20 @@ import {
   inspectWorkspace,
   legacyUserScope,
   loadRemoteLink,
+  loadPublishLink,
+  loadPublishWindow,
   loadWorkspace,
+  markPublishPending,
   mergeGroups,
   parseImport,
+  pendingPublishKeys,
+  clearPublishPending,
   recoverLegacyWorkspace,
   removeRemoteLink,
+  removePublishLink,
   saveRemoteLink,
+  savePublishLink,
+  savePublishWindow,
   saveWorkspace,
   subscribeWorkspace,
   validateWorkspace,
@@ -54,14 +62,14 @@ describe('scoped chrome storage CRUD', () => {
   beforeEach(() => {
     values = {};
     listeners = [];
-    localGet = vi.fn(async (key: string) => (
-      Object.prototype.hasOwnProperty.call(values, key) ? { [key]: values[key] } : {}
+    localGet = vi.fn(async (key: string | null) => (
+      key === null ? { ...values } : Object.prototype.hasOwnProperty.call(values, key) ? { [key]: values[key] } : {}
     ));
     localSet = vi.fn(async (items: Record<string, unknown>) => {
       Object.assign(values, items);
     });
-    const localRemove = vi.fn(async (key: string) => {
-      delete values[key];
+    const localRemove = vi.fn(async (key: string | string[]) => {
+      for (const item of Array.isArray(key) ? key : [key]) delete values[item];
     });
     addListener = vi.fn((listener: Listener) => {
       listeners.push(listener);
@@ -103,6 +111,37 @@ describe('scoped chrome storage CRUD', () => {
       `hbhr:workspace:${scope}`,
       `hbhr:workspace:${otherScope}`,
     ]);
+  });
+
+  it('keeps publishing links separate from remote links and other workspaces', async () => {
+    await saveRemoteLink(companyScope, 'https://example.sharepoint.com/reader');
+    await savePublishLink(companyScope, 'https://example.sharepoint.com/publisher');
+    await savePublishLink(otherCompanyScope, 'https://other.sharepoint.com/publisher');
+    await expect(loadRemoteLink(companyScope)).resolves.toBe('https://example.sharepoint.com/reader');
+    await expect(loadPublishLink(companyScope)).resolves.toBe('https://example.sharepoint.com/publisher');
+    await removePublishLink(companyScope);
+    await expect(loadPublishLink(companyScope)).resolves.toBeNull();
+    await expect(loadPublishLink(otherCompanyScope)).resolves.toBe('https://other.sharepoint.com/publisher');
+    await expect(loadRemoteLink(companyScope)).resolves.toBe('https://example.sharepoint.com/reader');
+  });
+
+  it('keeps the publish export window per scope and rejects invalid stored values', async () => {
+    await expect(loadPublishWindow(companyScope)).resolves.toEqual({ monthsBefore: 3, monthsAfter: 11 });
+    await savePublishWindow(companyScope, { monthsBefore: 0, monthsAfter: 24 });
+    await expect(loadPublishWindow(companyScope)).resolves.toEqual({ monthsBefore: 0, monthsAfter: 24 });
+    await expect(loadPublishWindow(otherCompanyScope)).resolves.toEqual({ monthsBefore: 3, monthsAfter: 11 });
+    await expect(savePublishWindow(companyScope, { monthsBefore: 25, monthsAfter: 0 })).rejects.toThrow('Months must be');
+    values[`hbhr:publish-window:${companyScope}`] = { monthsBefore: 1.5, monthsAfter: 0 };
+    await expect(loadPublishWindow(companyScope)).rejects.toThrow('Months must be');
+  });
+
+  it('tracks interrupted updates separately per workspace and operation', async () => {
+    const first = await markPublishPending(companyScope);
+    const second = await markPublishPending(companyScope);
+    const other = await markPublishPending(otherCompanyScope);
+    await clearPublishPending([first]);
+    await expect(pendingPublishKeys(companyScope)).resolves.toEqual([second]);
+    await expect(pendingPublishKeys(otherCompanyScope)).resolves.toEqual([other]);
   });
 
   it('keeps the same user ID isolated between verified companies', async () => {

@@ -2,7 +2,7 @@
 
 Independent Chrome extension that adds an everyone leave overview, team timelines and overlap summaries to [HBHR][hbhr].
 
-Uses your existing session and permissions. Read-only: no HR writes or backend service. Teams and preferences stay in local extension storage. Requires Chrome 120 or newer and an authorized HBHR account.
+Uses your existing session and permissions. It does not change HBHR records or use a backend service. In admin mode, you can publish the admin calendar for a configurable window of months around the current date to a chosen SharePoint file. This replaces the file's contents. Teams, preferences and saved file links stay in local extension storage. Requires Chrome 120 or newer and an authorized HBHR account.
 
 When Team Leave opens, it requests the authenticated `/user/settings/profile` page with the existing same-origin session. It extracts only the signed-in user ID from recognized profile forms and the company ID from the recognized account component, then scopes automatic storage as `hbhr:company:<companyId>:user:<userId>`. The profile HTML is parsed off-page, discarded after verification and never logged or stored. Ordinary dashboard views make no identity, directory or calendar request.
 

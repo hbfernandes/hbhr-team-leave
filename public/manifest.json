@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "HBHR Team Leave",
-  "description": "Local, read-only team leave timelines and overlap summaries inside your HBHR dashboard.",
+  "description": "Local team leave timelines and optional SharePoint calendar publishing inside HBHR.",
   "version": "0.1.5",
   "icons": {
     "16": "icon-16.png",
@@ -12,7 +12,8 @@
   "minimum_chrome_version": "120",
   "permissions": [
     "storage",
-    "declarativeNetRequest"
+    "declarativeNetRequest",
+    "scripting"
   ],
   "optional_host_permissions": [
     "https://*.sharepoint.com/*"

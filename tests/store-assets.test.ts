@@ -15,7 +15,7 @@ describe('Chrome Web Store submission assets', () => {
     for (const size of [16, 32, 48, 128]) {
       expect(pngSize(`public/${manifest.icons[String(size)]}`)).toEqual([size, size]);
     }
-    expect(manifest.permissions).toEqual(['storage', 'declarativeNetRequest']);
+    expect(manifest.permissions).toEqual(['storage', 'declarativeNetRequest', 'scripting']);
     expect(manifest.optional_host_permissions).toEqual(['https://*.sharepoint.com/*']);
   });
 

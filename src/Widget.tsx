@@ -26,6 +26,7 @@ import {
 } from './domain';
 import { fetchCalendar, fetchCalendarRange, fetchDirectory, fetchEveryoneCalendar } from './adapter';
 import { fetchRemoteCalendar, type RemoteCalendar } from './remote';
+import { AdminPublisher } from './AdminPublisher';
 import {
   exportGroups,
   inspectWorkspace,
@@ -41,7 +42,7 @@ import {
 
 type DirectoryStatus = 'idle' | 'loading' | 'ready' | 'error';
 type CalendarStatus = 'idle' | 'loading' | 'ready' | 'stale' | 'error';
-type DialogName = 'groups' | 'import' | 'export' | 'remote' | null;
+type DialogName = 'groups' | 'import' | 'export' | 'remote' | 'publish' | 'publish-settings' | null;
 
 interface GroupDraft {
   id: string | null;
@@ -218,7 +219,7 @@ function SettingsIcon(): ReactElement {
   );
 }
 
-export function Widget({ scope, legacyScope }: { scope: string; legacyScope?: string }): ReactElement {
+export function Widget({ adminMode = false, scope, legacyScope }: { adminMode?: boolean; scope: string; legacyScope?: string }): ReactElement {
   const [mode, setMode] = useState<'everyone' | 'teams'>('everyone');
   const [calendarSource, setCalendarSource] = useState<'hbhr' | 'remote'>('hbhr');
   const [remoteScope, setRemoteScope] = useState('');
@@ -284,6 +285,9 @@ export function Widget({ scope, legacyScope }: { scope: string; legacyScope?: st
   const importDialogRef = useRef<HTMLDialogElement>(null);
   const exportDialogRef = useRef<HTMLDialogElement>(null);
   const remoteDialogRef = useRef<HTMLDialogElement>(null);
+  const publishDialogRef = useRef<HTMLDialogElement>(null);
+  const publishSettingsDialogRef = useRef<HTMLDialogElement>(null);
+  const [publishRefresh, setPublishRefresh] = useState(0);
   const focusReturnRef = useRef<HTMLElement | null>(null);
   const timelineShellRef = useRef<HTMLDivElement>(null);
 
@@ -574,9 +578,9 @@ export function Widget({ scope, legacyScope }: { scope: string; legacyScope?: st
 
     const request = rangeStart.slice(0, 7) === rangeEnd.slice(0, 7)
       ? mode === 'everyone'
-        ? fetchEveryoneCalendar(rangeStart.slice(0, 7), controller.signal)
-        : fetchCalendar(rangeStart.slice(0, 7), requestMemberIds, controller.signal)
-      : fetchCalendarRange(rangeStart, rangeEnd, mode === 'everyone' ? null : requestMemberIds, controller.signal);
+        ? fetchEveryoneCalendar(rangeStart.slice(0, 7), controller.signal, adminMode)
+        : fetchCalendar(rangeStart.slice(0, 7), requestMemberIds, controller.signal, adminMode)
+      : fetchCalendarRange(rangeStart, rangeEnd, mode === 'everyone' ? null : requestMemberIds, controller.signal, adminMode);
     void request
       .then((result) => {
         if (
@@ -608,6 +612,7 @@ export function Widget({ scope, legacyScope }: { scope: string; legacyScope?: st
 
     return () => controller.abort();
   }, [
+    adminMode,
     calendarRefresh,
     activeSource,
     mode,
@@ -627,6 +632,8 @@ export function Widget({ scope, legacyScope }: { scope: string; legacyScope?: st
       ['import', importDialogRef.current],
       ['export', exportDialogRef.current],
       ['remote', remoteDialogRef.current],
+      ['publish', publishDialogRef.current],
+      ['publish-settings', publishSettingsDialogRef.current],
     ];
 
     for (const [name, dialog] of dialogs) {
@@ -1579,6 +1586,46 @@ export function Widget({ scope, legacyScope }: { scope: string; legacyScope?: st
     );
   }
 
+  function openPublishDialog(event: MouseEvent<HTMLButtonElement>): void {
+    rememberFocus(event);
+    setPublishRefresh((count) => count + 1);
+    setActiveDialog('publish');
+  }
+
+  function openPublishSettings(event: MouseEvent<HTMLButtonElement>): void {
+    rememberFocus(event);
+    setPublishRefresh((count) => count + 1);
+    setActiveDialog('publish-settings');
+  }
+
+  function renderPublishDialog(): ReactElement {
+    return (
+      <WidgetDialog
+        description="Update the SharePoint file used by other HBHR users with the current admin calendar."
+        dialogRef={publishDialogRef}
+        id="publish-dialog"
+        onCancel={closeDialog}
+        title="Publish Calendar"
+      >
+        <AdminPublisher onDone={closeDialog} refreshKey={publishRefresh} scope={scope} view="status" />
+      </WidgetDialog>
+    );
+  }
+
+  function renderPublishSettingsDialog(): ReactElement {
+    return (
+      <WidgetDialog
+        description="Configure the SharePoint file that receives the admin calendar."
+        dialogRef={publishSettingsDialogRef}
+        id="publish-settings-dialog"
+        onCancel={closeDialog}
+        title="Publish Calendar settings"
+      >
+        <AdminPublisher onDone={closeDialog} refreshKey={publishRefresh} scope={scope} view="settings" />
+      </WidgetDialog>
+    );
+  }
+
   function renderRemoteDialog(): ReactElement {
     return (
       <WidgetDialog
@@ -1586,7 +1633,7 @@ export function Widget({ scope, legacyScope }: { scope: string; legacyScope?: st
         dialogRef={remoteDialogRef}
         id="remote-dialog"
         onCancel={closeDialog}
-        title="Remote file settings"
+        title="Remote Calendar settings"
       >
         <form className="dialog-form" onSubmit={(event) => {
           event.preventDefault();
@@ -1619,7 +1666,7 @@ export function Widget({ scope, legacyScope }: { scope: string; legacyScope?: st
           <div className="dialog-actions">
             <button data-dialog-autofocus={remoteLinkLoading ? true : undefined} onClick={() => void openSharePointAccess()} type="button">Allow SharePoint access</button>
             {(savedRemoteUrl || remoteLinkReadFailed) && <button disabled={remoteLinkLoading} onClick={() => void forgetRemoteLink()} type="button">Remove saved link</button>}
-            <button disabled={remoteLoading || remoteLinkLoading} type="submit">{activeSource === 'remote' ? 'Connect' : 'Connect and use Remote file'}</button>
+            <button disabled={remoteLoading || remoteLinkLoading} type="submit">{activeSource === 'remote' ? 'Connect' : 'Connect and use Remote Calendar'}</button>
             <button onClick={closeDialog} type="button">Close</button>
           </div>
         </form>
@@ -1668,17 +1715,34 @@ export function Widget({ scope, legacyScope }: { scope: string; legacyScope?: st
               </button>
             </div>
             {!legacyRecoveryAvailable && <div aria-label="Calendar source" className="mode-switch source-switch" role="group">
-              <button aria-pressed={activeSource === 'hbhr'} disabled={!workspaceReady || workspaceScope !== scope} onClick={() => changeCalendarSource('hbhr')} type="button">Live HBHR</button>
-              <button aria-pressed={activeSource === 'remote'} disabled={!workspaceReady || workspaceScope !== scope} onClick={() => changeCalendarSource('remote')} type="button">Remote file</button>
+              <button aria-pressed={activeSource === 'hbhr'} disabled={!workspaceReady || workspaceScope !== scope} onClick={() => changeCalendarSource('hbhr')} type="button">HBHR Calendar</button>
+              <button aria-pressed={activeSource === 'remote'} disabled={!workspaceReady || workspaceScope !== scope} onClick={() => changeCalendarSource('remote')} type="button">Remote Calendar</button>
               <button
                 aria-controls="remote-dialog"
                 aria-haspopup="dialog"
-                aria-label="Remote file settings"
+                aria-label="Remote Calendar settings"
                 className="mode-settings"
                 data-active={activeSource === 'remote'}
                 disabled={!workspaceReady || workspaceScope !== scope}
                 onClick={openRemoteSettings}
-                title="Remote file settings"
+                title="Remote Calendar settings"
+                type="button"
+              >
+                <SettingsIcon />
+              </button>
+            </div>}
+            {adminMode && <div aria-label="Publish Calendar" className="mode-switch source-switch" role="group">
+              <button aria-controls="publish-dialog" aria-haspopup="dialog" disabled={!workspaceReady || workspaceScope !== scope} onClick={openPublishDialog} type="button">
+                Publish Calendar
+              </button>
+              <button
+                aria-controls="publish-settings-dialog"
+                aria-haspopup="dialog"
+                aria-label="Publish Calendar settings"
+                className="mode-settings"
+                disabled={!workspaceReady || workspaceScope !== scope}
+                onClick={openPublishSettings}
+                title="Publish Calendar settings"
                 type="button"
               >
                 <SettingsIcon />
@@ -1747,7 +1811,7 @@ export function Widget({ scope, legacyScope }: { scope: string; legacyScope?: st
                   File coverage: <time dateTime={remoteCalendar.coverage.start}>{formatCoverageDate(remoteCalendar.coverage.start)}</time> to <time dateTime={remoteCalendar.coverage.end}>{formatCoverageDate(remoteCalendar.coverage.end)}</time>. Extracted: <time dateTime={remoteCalendar.extractedOn}>{formatTimestamp(remoteCalendar.extractedOn)}</time>.
                   {partialCoverage ? ' Some dates are outside file coverage. Summaries and warnings use covered dates only.' : ''}
                 </p>}
-                {!remoteCalendar && !remoteLoading && !remoteLinkLoading && !remoteError && <p className="precision-note">Open Remote file settings to connect a SharePoint file.</p>}
+                {!remoteCalendar && !remoteLoading && !remoteLinkLoading && !remoteError && <p className="precision-note">Open Remote Calendar settings to connect a SharePoint file.</p>}
                 {remoteLoading && activeDialog !== 'remote' && <p className="status-message">Loading remote calendar...</p>}
                 {remoteError && activeDialog !== 'remote' && <p className="status-message status-message--error" role="alert">{remoteError}</p>}
             </section>}
@@ -1879,6 +1943,8 @@ export function Widget({ scope, legacyScope }: { scope: string; legacyScope?: st
       {renderImportDialog()}
       {renderExportDialog()}
       {renderRemoteDialog()}
+      {adminMode && renderPublishSettingsDialog()}
+      {adminMode && renderPublishDialog()}
     </article>
   );
 }

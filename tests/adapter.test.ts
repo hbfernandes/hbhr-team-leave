@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   AdapterError,
   fetchAccountIdentity,
+  fetchAdminCalendar,
   fetchCalendar,
   fetchCalendarRange,
   fetchDirectory,
@@ -75,6 +76,64 @@ function calendarEvent(overrides: Record<string, unknown> = {}): Record<string, 
     ...overrides,
   };
 }
+
+describe('admin calendar export', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  it('exports the configured month window around the current UTC date and preserves the returned events', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-31T23:59:59Z'));
+    const event = calendarEvent({ start: '2025-12-30', end: '2027-01-02', html: '<b>Leave</b>' });
+    const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) => response(JSON.stringify({ data: [event] }), 200,
+      { 'content-type': 'application/json' }, 'https://app.hbhr.io/admin/leave/dashboard-calendar'));
+    vi.stubGlobal('fetch', fetchMock);
+    await expect(fetchAdminCalendar({ monthsBefore: 3, monthsAfter: 11 })).resolves.toEqual({
+      success: true,
+      calendar_data: [event],
+      coverage: { start: '2026-09-01', end: '2027-11-30' },
+      extracted_on: '2026-12-31T23:59:59.000Z',
+    });
+    const requestedUrl = new URL(fetchMock.mock.calls[0][0], 'https://app.hbhr.io');
+    expect(requestedUrl.searchParams.get('first_day')).toBe('Tue Sep 01 2026');
+    expect(requestedUrl.searchParams.get('last_day')).toBe('Tue Nov 30 2027');
+  });
+
+  it.each([
+    { window: { monthsBefore: 0, monthsAfter: 0 }, start: 'Tue Dec 01 2026', end: 'Thu Dec 31 2026' },
+    { window: { monthsBefore: 0, monthsAfter: 24 }, start: 'Tue Dec 01 2026', end: 'Sun Dec 31 2028' },
+  ])('builds the coverage range for the window boundaries', async ({ window, start, end }) => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-15T12:00:00Z'));
+    const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) => response(JSON.stringify({ data: [calendarEvent()] }), 200,
+      { 'content-type': 'application/json' }, 'https://app.hbhr.io/admin/leave/dashboard-calendar'));
+    vi.stubGlobal('fetch', fetchMock);
+    await fetchAdminCalendar(window);
+    const requestedUrl = new URL(fetchMock.mock.calls[0][0], 'https://app.hbhr.io');
+    expect(requestedUrl.searchParams.get('first_day')).toBe(start);
+    expect(requestedUrl.searchParams.get('last_day')).toBe(end);
+  });
+
+  it('parses the live admin calendar response for a month', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => response(JSON.stringify({ data: [calendarEvent()] }), 200,
+      { 'content-type': 'application/json' }, 'https://app.hbhr.io/admin/leave/dashboard-calendar')));
+    await expect(fetchCalendar('2026-10', ['123'], undefined, true)).resolves.toMatchObject({ leaves: [expect.anything()] });
+  });
+
+  it.each([
+    { data: [calendarEvent()], success: false },
+    { error: 'failed', data: [calendarEvent()] },
+    { data: null },
+    { data: [null] },
+    { data: [{}] },
+  ])('blocks empty and failed admin responses', async (body) => {
+    vi.stubGlobal('fetch', vi.fn(async () => response(JSON.stringify(body), 200,
+      { 'content-type': 'application/json' }, 'https://app.hbhr.io/admin/leave/dashboard-calendar')));
+    await expect(fetchAdminCalendar({ monthsBefore: 0, monthsAfter: 0 })).rejects.toThrow();
+  });
+});
 
 describe('parseDirectory', () => {
   it('parses verified profile links and requested directory columns', () => {

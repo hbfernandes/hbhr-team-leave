@@ -6,6 +6,7 @@ import styles from './widget.css?inline';
 
 const HOST_ID = 'hbhr-team-leave-extension';
 const NAV_ID = 'hbhr-team-leave-nav';
+const NAV_WRAPPER_ID = `${NAV_ID}-wrapper`;
 const SECTION_HASH = '#hbhr-team-leave';
 let root: Root | null = null;
 let host: HTMLElement | null = null;
@@ -13,6 +14,8 @@ let mountPoint: HTMLElement | null = null;
 let identity = '';
 let verifiedIdentity: AccountIdentity | null = null;
 let manualScope = '';
+let hostMode: 'admin' | 'user' | null = null;
+let hostRoute = '';
 let scheduled = false;
 let verificationController: AbortController | null = null;
 let verificationGeneration = 0;
@@ -23,18 +26,28 @@ const hiddenContent = new Map<HTMLElement, HTMLElement['hidden']>();
 let originalTitle: string | null = null;
 
 function ensureNavigation(): void {
+  if ((location.pathname === '/admin' || location.pathname.startsWith('/admin/')) && !adminRoute()) {
+    document.getElementById(NAV_WRAPPER_ID)?.remove();
+    return;
+  }
   const anchor = document.querySelector<HTMLAnchorElement>('#myDocsButton') ?? document.querySelector<HTMLAnchorElement>('#myInfoButton');
-  if (!anchor || document.getElementById(NAV_ID)) return;
-  const wrapper = document.createElement('div'); wrapper.className = 'ml-1';
+  const href = adminRoute() ? `${location.origin}${location.pathname}${location.search}${SECTION_HASH}` : `https://app.hbhr.io/${SECTION_HASH}`;
+  const existing = document.querySelector<HTMLAnchorElement>(`#${NAV_ID}`);
+  if (existing) {
+    if (existing.href !== href) existing.href = href;
+    return;
+  }
+  if (!anchor) return;
+  const wrapper = document.createElement('div'); wrapper.id = NAV_WRAPPER_ID; wrapper.className = 'ml-1';
   const link = document.createElement('a'); link.id = NAV_ID; link.className = anchor.className;
   link.classList.remove('menu-button-active');
-  link.href = `https://app.hbhr.io/${SECTION_HASH}`;
+  link.href = href;
   const label = document.createElement('span'); label.textContent = 'Team Leave';
   const badge = document.createElement('span'); badge.className = 'badge badge-pill badge-danger';
   link.append(label, document.createTextNode(' '), badge);
   link.addEventListener('click', event => {
     if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
-    if (!['/', '/home', '/home/'].includes(location.pathname) || !document.querySelector('.user-dashboard-grid')) return;
+    if (!adminRoute() && (!['/', '/home', '/home/'].includes(location.pathname) || !document.querySelector('.user-dashboard-grid'))) return;
     event.preventDefault();
     if (location.hash !== SECTION_HASH) history.pushState(null, '', link.href);
     reconcile();
@@ -42,6 +55,11 @@ function ensureNavigation(): void {
   wrapper.append(link);
   if (anchor.parentElement?.tagName === 'DIV') anchor.parentElement.after(wrapper);
   else anchor.after(wrapper);
+}
+
+function adminRoute(): boolean {
+  return (location.pathname === '/admin' || location.pathname.startsWith('/admin/')) &&
+    !!document.querySelector<HTMLInputElement>('input.admin-user-toggle:checked');
 }
 
 function updateNavigationState(active: boolean): void {
@@ -87,6 +105,8 @@ function remove(options: { cancel?: boolean; clearIdentity?: boolean } = {}): vo
   if (options.cancel !== false) cancelVerification();
   root?.unmount(); root = null;
   host?.remove(); host = null;
+  hostMode = null;
+  hostRoute = '';
   mountPoint = null;
   identity = '';
   if (options.clearIdentity !== false) verifiedIdentity = null;
@@ -96,10 +116,12 @@ function remove(options: { cancel?: boolean; clearIdentity?: boolean } = {}): vo
 }
 
 function eligibleRoute(): boolean {
-  return ['/', '/home', '/home/'].includes(location.pathname) && location.hash === SECTION_HASH;
+  return location.hash === SECTION_HASH && (adminRoute() || ['/', '/home', '/home/'].includes(location.pathname));
 }
 
-function createHost(container: Element): HTMLElement {
+function createHost(container: Element, mode: 'admin' | 'user'): HTMLElement {
+  hostMode = mode;
+  hostRoute = `${location.pathname}${location.search}`;
   host = document.createElement('section'); host.id = HOST_ID;
   host.style.cssText = 'display:block;box-sizing:border-box;width:100%;min-width:0;margin:0;padding:24px 18px 60px;';
   host.setAttribute('aria-label', 'Team Leave extension section');
@@ -198,7 +220,7 @@ function mountWidget(scope: string, legacyScope?: string): void {
   root?.unmount();
   root = createRoot(mountPoint);
   identity = scope;
-  root.render(<Widget key={scope} legacyScope={legacyScope} scope={scope} />);
+  root.render(<Widget key={scope} adminMode={hostMode === 'admin'} legacyScope={legacyScope} scope={scope} />);
   window.dispatchEvent(new Event('hbhr-team-leave-ready'));
 }
 
@@ -245,22 +267,30 @@ function startVerification(target: HTMLElement): void {
 
 function reconcile(): void {
   ensureNavigation();
+  const mode = adminRoute() ? 'admin' : 'user';
   const dashboard = document.querySelector('.user-dashboard-grid');
-  const eligible = eligibleRoute() && !!dashboard;
+  const container = mode === 'admin'
+    ? document.querySelector('.page-content .container-fluid')
+    : dashboard?.closest('.page-content')?.querySelector('.container-fluid') ?? dashboard?.parentElement;
+  const eligible = eligibleRoute() && !!container && (mode === 'admin' || !!dashboard);
   updateNavigationState(eligible);
-  if (!eligible) { remove(); manualScope = ''; return; }
-  const container = dashboard?.closest('.page-content')?.querySelector('.container-fluid') ?? dashboard?.parentElement;
-  if (!container) { remove(); return; }
-  if (host?.isConnected) {
+  if (!eligible || !container) {
+    remove(); manualScope = '';
+    if (!eligibleRoute()) window.dispatchEvent(new Event('hbhr-team-leave-ready'));
+    return;
+  }
+  const routeChanged = !!hostMode && (hostMode !== mode || hostRoute !== `${location.pathname}${location.search}`);
+  if (host?.isConnected && !routeChanged && host.parentElement === container) {
     hideNativeContent(container);
     updateHostTheme();
     return;
   }
 
-  const preservedIdentity = verifiedIdentity;
+  if (routeChanged) manualScope = '';
+  const preservedIdentity = routeChanged ? null : verifiedIdentity;
   remove({ cancel: !preservedIdentity, clearIdentity: !preservedIdentity });
   if (document.getElementById(HOST_ID)) return;
-  const target = createHost(container);
+  const target = createHost(container, mode);
   hideNativeContent(container);
   originalTitle = document.title; document.title = 'Team Leave | HealthBoxHR';
   updateHostTheme();
@@ -286,6 +316,9 @@ const observer = new MutationObserver(records => {
 observer.observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'data-layout-mode', 'data-bs-theme'] });
 window.addEventListener('popstate', reconcile);
 window.addEventListener('hashchange', reconcile);
+document.addEventListener('change', (event) => {
+  if (event.target instanceof HTMLInputElement && event.target.matches('.admin-user-toggle')) reconcile();
+});
 window.addEventListener('pageshow', () => {
   observer.observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'data-layout-mode', 'data-bs-theme'] });
   reconcile();

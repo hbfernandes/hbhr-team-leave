@@ -92,6 +92,7 @@ function workerHarness(options: { permission?: boolean; response?: Response; rul
     },
     permissions: { contains: vi.fn(async () => options.permission ?? true) },
     declarativeNetRequest: { updateSessionRules },
+    tabs: { onRemoved: { addListener: vi.fn() } },
   };
   runInNewContext(readFileSync('public/remote-worker.js', 'utf8'), {
     chrome, fetch: fetchMock, URL, AbortController, setTimeout, clearTimeout, TextDecoder, Uint8Array,

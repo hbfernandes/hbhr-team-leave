@@ -334,6 +334,26 @@ button:disabled {
   gap: 4px;
 }
 
+.export-window-label {
+  color: var(--hbhr-muted);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 2.4;
+  margin: 0;
+}
+
+.export-window-label input {
+  background: var(--hbhr-surface);
+  border: 1px solid var(--hbhr-line);
+  border-radius: 2px;
+  display: inline-block;
+  margin: 0 4px;
+  min-height: 30px;
+  padding: 4px 6px;
+  vertical-align: middle;
+  width: 4.5em;
+}
+
 .team-select-label select,
 .threshold-label input,
 .field-label input,

@@ -49,9 +49,12 @@ interface FixtureOptions {
   hostileName?: string;
   profileMode?: ProfileMode;
   syntheticEmployees?: number;
+  adminCalendarEmpty?: boolean;
+  adminMode?: boolean;
 }
 
 interface FixtureController {
+  adminCalendarRequests: URL[];
   calendarRequests: URL[];
   directoryRequests: URL[];
   profileRequests: URL[];
@@ -241,6 +244,7 @@ async function installFixtures(page: Page, options: FixtureOptions = {}): Promis
   let profileMode = options.profileMode ?? 'ok';
   let releasePendingProfile: (() => void) | null = null;
   const calendarRequests: URL[] = [];
+  const adminCalendarRequests: URL[] = [];
   const directoryRequests: URL[] = [];
   const profileRequests: URL[] = [];
 
@@ -273,6 +277,15 @@ async function installFixtures(page: Page, options: FixtureOptions = {}): Promis
       return;
     }
 
+    if (url.pathname === '/admin/leave/dashboard-calendar') {
+      adminCalendarRequests.push(url);
+      await fulfill(route, { data: options.adminCalendarEmpty ? [] : [{
+        type: 'leave', id: '1', user_id: '201', start: '2026-01-01', end: '2026-01-02',
+        status: 'approved', only_text: 'Synthetic leave', html: '<b>synthetic</b>',
+      }] }, 'application/json');
+      return;
+    }
+
     if (url.pathname === '/people-directory') {
       directoryRequests.push(url);
       await fulfill(route, directoryFixture(options.hostileName, options.headerVariant, options.syntheticEmployees), 'text/html');
@@ -284,8 +297,13 @@ async function installFixtures(page: Page, options: FixtureOptions = {}): Promis
       return;
     }
 
-    if (['/', '/home', '/home/'].includes(url.pathname)) {
-      await fulfill(route, dashboardFixture(options.headerVariant), 'text/html');
+    if (['/', '/home', '/home/', '/admin', '/admin/dashboard', '/admin/leave/dashboard'].includes(url.pathname)) {
+      const admin = (url.pathname === '/admin' || url.pathname.startsWith('/admin/')) && options.adminMode;
+      const dashboard = dashboardFixture(options.headerVariant);
+      await fulfill(route, admin
+        ? dashboard.replace('<main class="page-content">', '<input class="admin-user-toggle" type="checkbox" checked><main class="page-content">')
+          .replace('class="user-dashboard-grid"', 'class="admin-dashboard-fixture"')
+        : dashboard, 'text/html');
       return;
     }
 
@@ -293,6 +311,7 @@ async function installFixtures(page: Page, options: FixtureOptions = {}): Promis
   });
 
   return {
+    adminCalendarRequests,
     calendarRequests,
     directoryRequests,
     profileRequests,
@@ -424,6 +443,37 @@ for (const [headerVariant, nativeButtonId, nativeHref] of headerNavigationCases)
   });
 }
 
+test('hides Team Leave on admin paths outside admin mode and restores it on user paths', async ({ page }) => {
+  await installFixtures(page);
+  await page.goto('/home', { waitUntil: 'domcontentloaded' });
+  await expect(page.locator(NAV_SELECTOR)).toBeVisible();
+
+  for (const adminPath of ['/admin', '/admin/dashboard', '/admin/leave/dashboard']) {
+    await page.evaluate((path) => {
+      history.pushState(null, '', path);
+      document.body.append(document.createElement('span'));
+    }, adminPath);
+    await expect(page.locator(NAV_SELECTOR)).toHaveCount(0);
+    await expect(page.locator('#hbhr-team-leave-nav-wrapper')).toHaveCount(0);
+    await page.goBack();
+    await expect(page.locator(NAV_SELECTOR)).toBeVisible();
+    await page.goForward();
+    await expect(page.locator(NAV_SELECTOR)).toHaveCount(0);
+    await page.goBack();
+    await expect(page.locator(NAV_SELECTOR)).toBeVisible();
+  }
+
+  await page.goto('/admin/dashboard', { waitUntil: 'domcontentloaded' });
+  await expect(page.locator(NAV_SELECTOR)).toHaveCount(0);
+  await page.goto('/people-directory', { waitUntil: 'domcontentloaded' });
+  await expect(page.locator(NAV_SELECTOR)).toBeVisible();
+  await page.evaluate(() => {
+    history.pushState(null, '', '/administrator');
+    document.body.append(document.createElement('span'));
+  });
+  await expect(page.locator(NAV_SELECTOR)).toBeVisible();
+});
+
 test('keeps native header links unchanged and does not mount on hashless home', async ({ page }) => {
   const fixture = await installFixtures(page);
   await page.goto('/home', { waitUntil: 'domcontentloaded' });
@@ -528,8 +578,8 @@ test('persists remote links separately for manual workspaces', async ({ page, co
   };
   await page.goto(`/home${TEAM_LEAVE_HASH}`, { waitUntil: 'domcontentloaded' });
   await openManualWorkspace('first');
-  await root.getByRole('button', { name: 'Remote file', exact: true }).click();
-  await root.getByRole('button', { name: 'Remote file settings' }).click();
+  await root.getByRole('button', { name: 'Remote Calendar', exact: true }).click();
+  await root.getByRole('button', { name: 'Remote Calendar settings' }).click();
   await root.getByRole('textbox', { name: 'SharePoint sharing link' }).fill(link);
   await root.getByRole('button', { name: 'Connect', exact: true }).click();
   await expect(root.getByRole('alert')).toContainText('Allow SharePoint access');
@@ -551,13 +601,13 @@ test('persists remote links separately for manual workspaces', async ({ page, co
   await expect(root.getByRole('button', { name: 'Remove saved link' })).toBeVisible();
   await page.reload();
   await openManualWorkspace('first');
-  await expect(root.getByRole('button', { name: 'Remote file', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await expect(root.getByRole('button', { name: 'Remote Calendar', exact: true })).toHaveAttribute('aria-pressed', 'true');
   await expect(root.getByText('File coverage:', { exact: false })).toBeVisible();
   await page.reload();
   await openManualWorkspace('second');
-  await expect(root.getByRole('button', { name: 'Live HBHR' })).toHaveAttribute('aria-pressed', 'true');
-  await root.getByRole('button', { name: 'Remote file', exact: true }).click();
-  await root.getByRole('button', { name: 'Remote file settings' }).click();
+  await expect(root.getByRole('button', { name: 'HBHR Calendar' })).toHaveAttribute('aria-pressed', 'true');
+  await root.getByRole('button', { name: 'Remote Calendar', exact: true }).click();
+  await root.getByRole('button', { name: 'Remote Calendar settings' }).click();
   await expect(root.getByRole('textbox', { name: 'SharePoint sharing link' })).toBeEnabled();
   await expect(root.getByRole('textbox', { name: 'SharePoint sharing link' })).toHaveValue('');
   await expect(root.getByRole('button', { name: 'Remove saved link' })).toHaveCount(0);
@@ -740,8 +790,8 @@ test('requires SharePoint permission and displays a remote calendar', async ({ p
   await openHome(page);
   const root = widget(page);
   const link = 'https://pentahocloud.sharepoint.com/:u:/s/team/file?e=example';
-  await root.getByRole('button', { name: 'Remote file', exact: true }).click();
-  await root.getByRole('button', { name: 'Remote file settings' }).click();
+  await root.getByRole('button', { name: 'Remote Calendar', exact: true }).click();
+  await root.getByRole('button', { name: 'Remote Calendar settings' }).click();
   await root.getByRole('textbox', { name: 'SharePoint sharing link' }).fill(link);
   await root.getByRole('button', { name: 'Connect', exact: true }).click();
   await expect(root.getByRole('alert')).toContainText('Allow SharePoint access, then connect again.');
@@ -768,7 +818,7 @@ test('requires SharePoint permission and displays a remote calendar', async ({ p
   });
   await root.getByRole('button', { name: 'Connect', exact: true }).click();
   await expect(root.getByRole('button', { name: 'Remove saved link' })).toBeVisible();
-  await root.getByRole('dialog', { name: 'Remote file settings' }).getByRole('button', { name: 'Close', exact: true }).click();
+  await root.getByRole('dialog', { name: 'Remote Calendar settings' }).getByRole('button', { name: 'Close', exact: true }).click();
   await expect(root.getByText('File coverage:', { exact: false })).toBeVisible();
   const status = root.getByRole('region', { name: 'Remote calendar status' });
   const coverageStart = status.locator(`time[datetime="${CURRENT_MONTH}-02"]`);
@@ -788,36 +838,204 @@ test('requires SharePoint permission and displays a remote calendar', async ({ p
   await root.getByRole('button', { name: 'Today' }).click();
   await expect(root.getByRole('gridcell', { name: `Ada Lovelace, ${CURRENT_MONTH}-01: outside file coverage` })).toBeVisible();
   await expect(root.getByRole('gridcell', { name: new RegExp(`Ada Lovelace, ${CURRENT_MONTH}-03: approved`) })).toBeVisible();
-  await root.getByRole('button', { name: 'Live HBHR' }).click();
-  await root.getByRole('button', { name: 'Remote file', exact: true }).click();
+  await root.getByRole('button', { name: 'HBHR Calendar' }).click();
+  await root.getByRole('button', { name: 'Remote Calendar', exact: true }).click();
   await expect(root.getByText('File coverage:', { exact: false })).toBeVisible();
-  await root.getByRole('button', { name: 'Remote file settings' }).click();
+  await root.getByRole('button', { name: 'Remote Calendar settings' }).click();
   await expect(root.getByRole('textbox', { name: 'SharePoint sharing link' })).toHaveValue(link);
-  await root.getByRole('dialog', { name: 'Remote file settings' }).getByRole('button', { name: 'Close', exact: true }).click();
+  await root.getByRole('dialog', { name: 'Remote Calendar settings' }).getByRole('button', { name: 'Close', exact: true }).click();
   await expect(root.getByText('File coverage:', { exact: false })).toBeVisible();
   await page.reload();
-  await expect(root.getByRole('button', { name: 'Remote file', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await expect(root.getByRole('button', { name: 'Remote Calendar', exact: true })).toHaveAttribute('aria-pressed', 'true');
   await expect(root.getByText('File coverage:', { exact: false })).toBeVisible();
-  await root.getByRole('button', { name: 'Remote file settings' }).click();
+  await root.getByRole('button', { name: 'Remote Calendar settings' }).click();
   await expect(root.getByRole('textbox', { name: 'SharePoint sharing link' })).toHaveValue(link);
   await root.getByRole('button', { name: 'Remove saved link' }).click();
   await expect(root.getByRole('textbox', { name: 'SharePoint sharing link' })).toHaveValue('');
   await page.reload();
-  await expect(root.getByRole('button', { name: 'Remote file', exact: true })).toHaveAttribute('aria-pressed', 'true');
-  await root.getByRole('button', { name: 'Remote file settings' }).click();
+  await expect(root.getByRole('button', { name: 'Remote Calendar', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await root.getByRole('button', { name: 'Remote Calendar settings' }).click();
   await expect(root.getByRole('textbox', { name: 'SharePoint sharing link' })).toHaveValue('');
-  await root.getByRole('dialog', { name: 'Remote file settings' }).getByRole('button', { name: 'Close', exact: true }).click();
-  await root.getByRole('button', { name: 'Live HBHR' }).click();
+  await root.getByRole('dialog', { name: 'Remote Calendar settings' }).getByRole('button', { name: 'Close', exact: true }).click();
+  await root.getByRole('button', { name: 'HBHR Calendar' }).click();
   await page.reload();
-  await expect(root.getByRole('button', { name: 'Live HBHR' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(root.getByRole('button', { name: 'HBHR Calendar' })).toHaveAttribute('aria-pressed', 'true');
+});
+
+test('publishes the admin calendar from the verified workspace', async ({ page, context }) => {
+  const fixture = await installFixtures(page);
+  await page.goto('https://app.hbhr.io/admin/dashboard');
+  await page.evaluate(() => {
+    const dashboard = document.querySelector('.user-dashboard-grid');
+    if (dashboard) dashboard.className = 'admin-dashboard-fixture';
+    const toggle = document.createElement('input');
+    toggle.type = 'checkbox'; toggle.className = 'admin-user-toggle'; toggle.checked = true;
+    document.body.append(toggle);
+    toggle.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  const nav = page.locator(NAV_SELECTOR);
+  await expect(nav).toBeVisible();
+  await expect(page.locator('#hbhr-team-leave-admin-nav')).toHaveCount(0);
+  const worker = context.serviceWorkers().find((candidate) => candidate.url().endsWith('/remote-worker.js'));
+  if (!worker) throw new Error('Remote worker did not start.');
+  await worker.evaluate(() => {
+    Object.defineProperty(chrome.permissions, 'contains', { value: async () => true, configurable: true });
+    Object.defineProperty(chrome.tabs, 'create', { value: async () => ({ id: 777 }), configurable: true });
+    Object.defineProperty(chrome.tabs, 'get', { value: async () => ({
+      status: 'complete', url: 'https://example.sharepoint.com/sites/team/page.aspx?id=%2Fsites%2Fteam%2Fcalendar.json',
+    }), configurable: true });
+    Object.defineProperty(chrome.tabs, 'remove', { value: async () => undefined, configurable: true });
+    Object.defineProperty(chrome.scripting, 'executeScript', { value: async (details: { args: unknown[] }) => {
+      Reflect.set(globalThis, '__publisherArgs', details.args);
+      return [{ result: { ok: true } }];
+    }, configurable: true });
+    globalThis.fetch = async () => {
+      const response = new Response('<html></html>');
+      Object.defineProperty(response, 'url', { value: 'https://example.sharepoint.com/:u:/s/team/synthetic' });
+      return response;
+    };
+  });
+  await nav.click();
+  await expect(page).toHaveURL(/\/admin\/dashboard#hbhr-team-leave$/);
+  await expect(widget(page).getByRole('heading', { name: 'Team Leave', exact: true })).toBeVisible();
+  await expect(widget(page).getByRole('dialog')).toHaveCount(0);
+  await expect(page.locator('.admin-dashboard-fixture')).toBeHidden();
+  expect(await worker.evaluate(() => Reflect.get(globalThis, '__publisherArgs'))).toBeUndefined();
+  await widget(page).getByRole('button', { name: 'Publish Calendar settings' }).click();
+  const settings = widget(page).getByRole('dialog', { name: 'Publish Calendar settings' });
+  await settings.getByLabel('SharePoint file link').fill('https://example.sharepoint.com/:u:/s/team/synthetic');
+  await settings.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(settings.getByRole('status')).toHaveText('Settings saved.');
+  await settings.getByLabel('Months before current date').fill('25');
+  await expect(settings.getByLabel('Months before current date')).toHaveJSProperty('validity.rangeOverflow', true);
+  await settings.getByLabel('Months before current date').fill('0');
+  await settings.getByLabel('Months after current date').fill('24');
+  await settings.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(settings.getByRole('status')).toHaveText('Settings saved.');
+  await settings.getByRole('button', { name: 'Close', exact: true }).click();
+  await widget(page).getByRole('button', { name: 'Publish Calendar settings' }).click();
+  await expect(widget(page).getByRole('dialog', { name: 'Publish Calendar settings' }).getByLabel('Months after current date')).toHaveValue('24');
+  await widget(page).getByRole('dialog', { name: 'Publish Calendar settings' }).getByRole('button', { name: 'Close', exact: true }).click();
+  await widget(page).getByRole('button', { name: 'Publish Calendar', exact: true }).click();
+  const publisher = widget(page).getByRole('dialog', { name: 'Publish Calendar' });
+  await publisher.getByRole('button', { name: 'Update calendar file' }).click();
+  await expect(publisher.getByRole('status')).toContainText('Calendar updated for');
+  const args = await worker.evaluate(() => Reflect.get(globalThis, '__publisherArgs') as unknown[]);
+  expect(args[0]).toBe('publish');
+  expect(args[4]).toBe('https://example.sharepoint.com/:u:/s/team/synthetic');
+  const exported = JSON.parse(String(args[1]));
+  const now = new Date();
+  const expectedStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)).toISOString().slice(0, 10);
+  const expectedEnd = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 25, 0)).toISOString().slice(0, 10);
+  expect(exported).toMatchObject({
+    success: true,
+    coverage: { start: expectedStart, end: expectedEnd },
+    calendar_data: [{ html: '<b>synthetic</b>' }],
+  });
+  expect(exported.extracted_on).toMatch(/^\d{4}-\d\d-\d\dT/);
+  await page.goBack();
+  await expect(widget(page)).toHaveCount(0);
+  await expect(page.locator('.admin-dashboard-fixture')).toBeVisible();
+  await page.goForward();
+  await widget(page).getByRole('button', { name: 'Publish Calendar settings' }).click();
+  await expect(widget(page).getByRole('dialog', { name: 'Publish Calendar settings' }).getByLabel('SharePoint file link')).toHaveValue('https://example.sharepoint.com/:u:/s/team/synthetic');
+  await widget(page).getByRole('dialog', { name: 'Publish Calendar settings' }).getByRole('button', { name: 'Close', exact: true }).click();
+  await widget(page).getByRole('button', { name: 'Publish Calendar', exact: true }).click();
+  const [endYear, endMonth, endDay] = expectedEnd.split('-').map(Number);
+  const isPublishEnd = (value: string | null) => {
+    if (value === null) return false;
+    const day = new Date(value);
+    return day.getFullYear() === endYear && day.getMonth() === endMonth - 1 && day.getDate() === endDay;
+  };
+  const reopened = widget(page).getByRole('dialog', { name: 'Publish Calendar' });
+  expect(fixture.adminCalendarRequests.filter((url) => isPublishEnd(url.searchParams.get('last_day')))).toHaveLength(1);
+  await worker.evaluate(() => {
+    Object.defineProperty(chrome.scripting, 'executeScript', {
+      value: async () => {
+        Reflect.set(globalThis, '__writeStarted', true);
+        return new Promise(() => undefined);
+      }, configurable: true,
+    });
+  });
+  await reopened.getByRole('button', { name: 'Update calendar file' }).click();
+  await expect.poll(() => worker.evaluate(() => Reflect.get(globalThis, '__writeStarted'))).toBe(true);
+  await page.evaluate(() => {
+    const toggle = document.querySelector<HTMLInputElement>('.admin-user-toggle');
+    if (!toggle) throw new Error('Admin toggle missing');
+    toggle.checked = false;
+    toggle.dispatchEvent(new Event('change', { bubbles: true }));
+    toggle.checked = true;
+    toggle.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  await widget(page).getByRole('button', { name: 'Publish Calendar', exact: true }).click();
+  await expect(widget(page).getByRole('dialog', { name: 'Publish Calendar' }).getByText('A previous update may have completed. Check the SharePoint file before retrying.')).toBeVisible();
+});
+
+test('shows the Publish button on the Team Leave page in admin mode only', async ({ page }) => {
+  const fixture = await installFixtures(page, { adminMode: true });
+  await page.goto(`/admin/dashboard${TEAM_LEAVE_HASH}`, { waitUntil: 'domcontentloaded' });
+  await expect(page.locator(NAV_SELECTOR)).toHaveAttribute('aria-current', 'page');
+  await expect(widget(page).getByRole('button', { name: 'Publish Calendar', exact: true })).toBeVisible();
+  await expect(widget(page).getByRole('button', { name: 'Refresh team leave' })).toBeVisible();
+  await expect(page.locator('.admin-dashboard-fixture')).toBeHidden();
+  await expect.poll(() => fixture.adminCalendarRequests.length).toBeGreaterThan(0);
+  await page.evaluate(() => {
+    history.pushState(null, '', '/admin/leave/dashboard#hbhr-team-leave');
+    document.body.append(document.createElement('span'));
+  });
+  await expect.poll(() => fixture.profileRequests.length).toBe(2);
+  await expect(widget(page).getByRole('button', { name: 'Publish Calendar', exact: true })).toBeVisible();
+  await page.evaluate(() => { location.hash = ''; });
+  await expect(widget(page)).toHaveCount(0);
+  await expect(page.locator('.admin-dashboard-fixture')).toBeVisible();
+});
+
+test('uses manual workspaces and blocks empty admin calendars', async ({ page, context }) => {
+  await installFixtures(page, { profileMode: 'missing-company', adminCalendarEmpty: true });
+  await page.goto('https://app.hbhr.io/admin/dashboard');
+  await expect(page.locator(NAV_SELECTOR)).toHaveCount(0);
+  const worker = context.serviceWorkers().find((candidate) => candidate.url().endsWith('/remote-worker.js'));
+  if (!worker) throw new Error('Remote worker did not start.');
+  await worker.evaluate(async () => {
+    await chrome.storage.local.set({
+      'hbhr:publish-link:hbhr:manual:shared': 'https://example.sharepoint.com/shared-file',
+      'hbhr:publish-pending:hbhr%3Amanual%3Ashared:synthetic': true,
+    });
+    Object.defineProperty(chrome.scripting, 'executeScript', {
+      value: async () => { Reflect.set(globalThis, '__unexpectedWrite', true); return []; }, configurable: true,
+    });
+  });
+  await page.evaluate(() => {
+    const toggle = document.createElement('input');
+    toggle.type = 'checkbox'; toggle.className = 'admin-user-toggle'; toggle.checked = true;
+    document.body.append(toggle);
+    toggle.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  await page.locator(NAV_SELECTOR).click();
+  const root = widget(page);
+  await expect(root.getByRole('heading', { name: 'Account verification needs help' })).toBeVisible();
+  await root.getByText('Use a manual workspace label').click();
+  await root.getByLabel('Manual workspace label').fill('shared');
+  await root.getByRole('button', { name: 'Open manual workspace' }).click();
+  await root.getByRole('button', { name: 'Publish Calendar', exact: true }).click();
+  const publisher = root.getByRole('dialog', { name: 'Publish Calendar' });
+  await expect(publisher.getByText('A previous update may have completed. Check the SharePoint file before retrying.')).toBeVisible();
+  await expect(publisher.getByRole('button', { name: 'Update calendar file' })).toBeDisabled();
+  await publisher.getByRole('button', { name: 'I checked the file' }).click();
+  await publisher.getByRole('button', { name: 'Update calendar file' }).click();
+  await expect(publisher.getByRole('alert')).toContainText('empty');
+  await publisher.getByRole('button', { name: 'Done', exact: true }).click();
+  await root.getByRole('button', { name: 'Publish Calendar settings' }).click();
+  await expect(root.getByRole('dialog', { name: 'Publish Calendar settings' }).getByLabel('SharePoint file link')).toHaveValue('https://example.sharepoint.com/shared-file');
+  expect(await worker.evaluate(() => Reflect.get(globalThis, '__unexpectedWrite'))).toBeUndefined();
 });
 
 test('blocks unapproved extension network requests before they reach the host', async ({ page, context }) => {
   await installFixtures(page);
   await openHome(page);
   const root = widget(page);
-  await root.getByRole('button', { name: 'Remote file', exact: true }).click();
-  await root.getByRole('button', { name: 'Remote file settings' }).click();
+  await root.getByRole('button', { name: 'Remote Calendar', exact: true }).click();
+  await root.getByRole('button', { name: 'Remote Calendar settings' }).click();
   await root.getByRole('textbox', { name: 'SharePoint sharing link' }).fill('https://pentahocloud.sharepoint.com/:u:/s/team/file?e=example');
   await root.getByRole('button', { name: 'Connect', exact: true }).click();
   await expect(root.getByRole('alert')).toContainText('Allow SharePoint access');
@@ -875,7 +1093,7 @@ test('requests SharePoint access only from the access page button', async ({ pag
   await installFixtures(page);
   await openHome(page);
   const root = widget(page);
-  await root.getByRole('button', { name: 'Remote file settings' }).click();
+  await root.getByRole('button', { name: 'Remote Calendar settings' }).click();
   const accessPagePromise = context.waitForEvent('page');
   await root.getByRole('button', { name: 'Allow SharePoint access' }).click();
   const accessPage = await accessPagePromise;
@@ -899,15 +1117,15 @@ test('opens remote settings without switching away from live data', async ({ pag
   await installFixtures(page);
   await openHome(page);
   const root = widget(page);
-  const settings = root.getByRole('button', { name: 'Remote file settings' });
+  const settings = root.getByRole('button', { name: 'Remote Calendar settings' });
   await settings.click();
-  const dialog = root.getByRole('dialog', { name: 'Remote file settings' });
+  const dialog = root.getByRole('dialog', { name: 'Remote Calendar settings' });
   await expect(dialog.getByRole('textbox', { name: 'SharePoint sharing link' })).toBeVisible();
-  await expect(dialog.getByRole('button', { name: 'Connect and use Remote file' })).toBeVisible();
+  await expect(dialog.getByRole('button', { name: 'Connect and use Remote Calendar' })).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(dialog).toBeHidden();
   await expect(settings).toBeFocused();
-  await expect(root.getByRole('button', { name: 'Live HBHR' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(root.getByRole('button', { name: 'HBHR Calendar' })).toHaveAttribute('aria-pressed', 'true');
 });
 
 test('navigates the period views and keeps the year drill-down in Teams', async ({ page }) => {
@@ -1022,7 +1240,6 @@ test('navigates the period views and keeps the year drill-down in Teams', async 
 
 test('shows consistent daily tooltips in each period and both modes', async ({ page }) => {
   await installFixtures(page);
-  await page.clock.setFixedTime(new Date(`${CURRENT_MONTH}-03T12:00:00Z`));
   await openHome(page);
   const root = widget(page);
   const holidayHeader = root.getByRole('columnheader', { name: `${CURRENT_MONTH}-04, holiday: Founders Day` });
@@ -1066,6 +1283,15 @@ test('shows consistent daily tooltips in each period and both modes', async ({ p
   expect(verticalBounds.bottom).toBeLessThanOrEqual(verticalBounds.shellBottom);
   await search.clear();
   await createTeam(page);
+  await root.getByRole('button', { name: 'Year', exact: true }).click();
+  const monthLabel = new Intl.DateTimeFormat('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' })
+    .format(new Date(`${CURRENT_MONTH}-01T12:00:00Z`));
+  await root.getByRole('button', { name: `Show ${monthLabel}` }).click();
+  await root.getByRole('button', { name: 'Week', exact: true }).click();
+  const firstWeekday = new Date(`${CURRENT_MONTH}-01T12:00:00Z`).getUTCDay();
+  if (firstWeekday === 0 || firstWeekday === 6) {
+    await root.getByRole('button', { name: 'Next week' }).click();
+  }
   for (const period of ['Week', '3 months']) {
     await root.getByRole('button', { name: period, exact: true }).click();
     const teamLeave = root.getByRole('gridcell', { name: `Ada Lovelace, ${CURRENT_MONTH}-03: approved, Holidays/Annual Leave` });
@@ -1371,7 +1597,7 @@ test('passes axe for extension UI while excluding minimal host-native fixture', 
 
   const results = await new AxeBuilder({ page }).exclude('#native-host-fixture').analyze();
   expect(results.violations).toEqual([]);
-  await widget(page).getByRole('button', { name: 'Remote file settings' }).click();
+  await widget(page).getByRole('button', { name: 'Remote Calendar settings' }).click();
   const dialogResults = await new AxeBuilder({ page }).exclude('#native-host-fixture').analyze();
   expect(dialogResults.violations).toEqual([]);
 });

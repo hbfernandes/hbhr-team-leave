@@ -173,7 +173,7 @@ describe('Widget', () => {
     });
     const { unmount } = render(<Widget scope={scope} />);
     await screen.findByRole('grid', { name: /everyone leave timeline/i });
-    await user.click(screen.getByRole('button', { name: 'Remote file' }));
+    await user.click(screen.getByRole('button', { name: 'Remote Calendar' }));
     await waitFor(() => expect(workspaces.get(scope)?.preferences.calendarSource).toBe('remote'));
     await screen.findByText(/^File coverage:/);
     unmount();
@@ -181,15 +181,15 @@ describe('Widget', () => {
     mocks.fetchEveryoneCalendar.mockClear();
     const reopened = render(<Widget scope={scope} />);
     await screen.findByText(/^File coverage:/);
-    expect(screen.getByRole('button', { name: 'Remote file' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: 'Remote Calendar' })).toHaveAttribute('aria-pressed', 'true');
     expect(mocks.fetchRemoteCalendar).toHaveBeenCalledTimes(1);
     expect(mocks.fetchEveryoneCalendar).not.toHaveBeenCalled();
-    await user.click(screen.getByRole('button', { name: 'Live HBHR' }));
+    await user.click(screen.getByRole('button', { name: 'HBHR Calendar' }));
     await waitFor(() => expect(workspaces.get(scope)?.preferences.calendarSource).toBe('hbhr'));
     reopened.unmount();
     render(<Widget scope={scope} />);
     await screen.findByRole('grid', { name: /everyone leave timeline/i });
-    expect(screen.getByRole('button', { name: 'Live HBHR' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: 'HBHR Calendar' })).toHaveAttribute('aria-pressed', 'true');
     expect(mocks.fetchRemoteCalendar).toHaveBeenCalledTimes(1);
   });
 
@@ -198,21 +198,21 @@ describe('Widget', () => {
     initial.preferences.calendarSource = 'remote';
     mocks.loadWorkspace.mockResolvedValue(initial);
     render(<Widget scope={scope} />);
-    expect(await screen.findByText('Open Remote file settings to connect a SharePoint file.')).toBeVisible();
-    expect(screen.getByRole('button', { name: 'Remote file' })).toHaveAttribute('aria-pressed', 'true');
+    expect(await screen.findByText('Open Remote Calendar settings to connect a SharePoint file.')).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Remote Calendar' })).toHaveAttribute('aria-pressed', 'true');
     expect(mocks.fetchRemoteCalendar).not.toHaveBeenCalled();
     expect(mocks.fetchEveryoneCalendar).not.toHaveBeenCalled();
     const subscription = mocks.subscribeWorkspace.mock.calls[0][1] as (workspace: Workspace) => void;
     act(() => subscription(defaultWorkspace()));
     await screen.findByRole('grid', { name: /everyone leave timeline/i });
-    expect(screen.getByRole('button', { name: 'Live HBHR' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: 'HBHR Calendar' })).toHaveAttribute('aria-pressed', 'true');
   });
 
   it('reports a failure to save the selected source', async () => {
     mocks.saveWorkspace.mockRejectedValueOnce(new Error('Storage unavailable.'));
     render(<Widget scope={scope} />);
     await screen.findByRole('grid', { name: /everyone leave timeline/i });
-    await userEvent.click(screen.getByRole('button', { name: 'Remote file' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Remote Calendar' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Could not save team settings: Storage unavailable.');
   });
 
@@ -221,10 +221,10 @@ describe('Widget', () => {
     mocks.saveWorkspace.mockImplementationOnce(() => new Promise<void>((resolve) => { finishSave = resolve; }));
     render(<Widget scope={scope} />);
     await screen.findByRole('grid', { name: /everyone leave timeline/i });
-    await userEvent.click(screen.getByRole('button', { name: 'Remote file' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Remote Calendar' }));
     const subscription = mocks.subscribeWorkspace.mock.calls[0][1] as (workspace: Workspace) => void;
     act(() => subscription(defaultWorkspace()));
-    expect(screen.getByRole('button', { name: 'Remote file' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: 'Remote Calendar' })).toHaveAttribute('aria-pressed', 'true');
     await act(async () => finishSave());
   });
 
@@ -239,10 +239,10 @@ describe('Widget', () => {
     });
     render(<Widget scope={scope} />);
     await screen.findByRole('grid', { name: /everyone leave timeline/i });
-    await user.click(screen.getByRole('button', { name: 'Remote file' }));
+    await user.click(screen.getByRole('button', { name: 'Remote Calendar' }));
     await user.click(screen.getByRole('button', { name: 'Refresh team leave' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Enter a SharePoint sharing link before refreshing.');
-    await user.click(screen.getByRole('button', { name: 'Remote file settings' }));
+    await user.click(screen.getByRole('button', { name: 'Remote Calendar settings' }));
     expect(screen.getByText(/file may contain employees and leave outside your HBHR directory/i)).toBeVisible();
     await user.type(screen.getByRole('textbox', { name: 'SharePoint sharing link' }), 'https://pentahocloud.sharepoint.com/:u:/s/team/file?e=example');
     await user.click(screen.getByRole('button', { name: 'Connect' }));
@@ -271,7 +271,7 @@ describe('Widget', () => {
     expect(mocks.fetchRemoteCalendar).toHaveBeenCalledTimes(1);
     await user.click(screen.getByRole('button', { name: 'Refresh team leave' }));
     await waitFor(() => expect(mocks.fetchRemoteCalendar).toHaveBeenCalledTimes(2));
-    await user.click(screen.getByRole('button', { name: 'Live HBHR' }));
+    await user.click(screen.getByRole('button', { name: 'HBHR Calendar' }));
     expect(screen.queryByRole('textbox', { name: 'SharePoint sharing link' })).not.toBeInTheDocument();
     expect(screen.queryByText(/File coverage:/)).not.toBeInTheDocument();
   });
@@ -300,8 +300,8 @@ describe('Widget', () => {
     mocks.fetchRemoteCalendar.mockImplementation(() => new Promise((resolve) => { resolveRemote = resolve; }));
     const { rerender } = render(<Widget scope={scope} />);
     await screen.findByRole('grid', { name: /everyone leave timeline/i });
-    await user.click(screen.getByRole('button', { name: 'Remote file' }));
-    await user.click(screen.getByRole('button', { name: 'Remote file settings' }));
+    await user.click(screen.getByRole('button', { name: 'Remote Calendar' }));
+    await user.click(screen.getByRole('button', { name: 'Remote Calendar settings' }));
     await user.type(screen.getByRole('textbox', { name: 'SharePoint sharing link' }), 'https://pentahocloud.sharepoint.com/:u:/s/team/file?e=example');
     await user.click(screen.getByRole('button', { name: 'Connect' }));
     rerender(<Widget scope="hbhr:user:other" />);
@@ -312,7 +312,7 @@ describe('Widget', () => {
     }));
     expect(screen.queryByText(/File coverage:/)).not.toBeInTheDocument();
     expect(screen.queryByRole('textbox', { name: 'SharePoint sharing link' })).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Live HBHR' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: 'HBHR Calendar' })).toHaveAttribute('aria-pressed', 'true');
     expect(mocks.saveRemoteLink).not.toHaveBeenCalled();
   });
 
@@ -331,8 +331,8 @@ describe('Widget', () => {
     });
     const { unmount } = render(<Widget scope={verifiedScope} />);
     await screen.findByRole('grid', { name: /everyone leave timeline/i });
-    await user.click(screen.getByRole('button', { name: 'Remote file' }));
-    await user.click(screen.getByRole('button', { name: 'Remote file settings' }));
+    await user.click(screen.getByRole('button', { name: 'Remote Calendar' }));
+    await user.click(screen.getByRole('button', { name: 'Remote Calendar settings' }));
     const input = screen.getByRole('textbox', { name: 'SharePoint sharing link' });
     await waitFor(() => expect(input).toBeEnabled());
     await user.type(input, link);
@@ -340,20 +340,20 @@ describe('Widget', () => {
     await screen.findByRole('button', { name: 'Remove saved link' });
     expect(mocks.saveRemoteLink).toHaveBeenCalledWith(verifiedScope, link);
     await user.click(screen.getByRole('button', { name: /^Close$/ }));
-    await user.click(screen.getByRole('button', { name: 'Live HBHR' }));
-    await user.click(screen.getByRole('button', { name: 'Remote file' }));
+    await user.click(screen.getByRole('button', { name: 'HBHR Calendar' }));
+    await user.click(screen.getByRole('button', { name: 'Remote Calendar' }));
     await waitFor(() => expect(mocks.fetchRemoteCalendar).toHaveBeenCalledTimes(2));
     expect(mocks.saveRemoteLink).toHaveBeenCalledTimes(1);
-    await user.click(screen.getByRole('button', { name: 'Remote file settings' }));
+    await user.click(screen.getByRole('button', { name: 'Remote Calendar settings' }));
     await waitFor(() => expect(screen.getByRole('textbox', { name: 'SharePoint sharing link' })).toHaveValue(link));
     expect(mocks.fetchRemoteCalendar).toHaveBeenCalledTimes(2);
     unmount();
     render(<Widget scope={verifiedScope} />);
     await screen.findByRole('grid', { name: /everyone leave timeline/i });
     expect(mocks.fetchRemoteCalendar).toHaveBeenCalledTimes(2);
-    await user.click(screen.getByRole('button', { name: 'Remote file' }));
+    await user.click(screen.getByRole('button', { name: 'Remote Calendar' }));
     await waitFor(() => expect(mocks.fetchRemoteCalendar).toHaveBeenCalledTimes(3));
-    await user.click(screen.getByRole('button', { name: 'Remote file settings' }));
+    await user.click(screen.getByRole('button', { name: 'Remote Calendar settings' }));
     await waitFor(() => expect(screen.getByRole('textbox', { name: 'SharePoint sharing link' })).toHaveValue(link));
     await user.click(screen.getByRole('button', { name: 'Remove saved link' }));
     await waitFor(() => expect(mocks.removeRemoteLink).toHaveBeenCalledWith(verifiedScope));
@@ -366,8 +366,8 @@ describe('Widget', () => {
     mocks.fetchRemoteCalendar.mockRejectedValueOnce(new Error('Connection failed.'));
     render(<Widget scope={verifiedScope} />);
     await screen.findByRole('grid', { name: /everyone leave timeline/i });
-    await user.click(screen.getByRole('button', { name: 'Remote file' }));
-    await user.click(screen.getByRole('button', { name: 'Remote file settings' }));
+    await user.click(screen.getByRole('button', { name: 'Remote Calendar' }));
+    await user.click(screen.getByRole('button', { name: 'Remote Calendar settings' }));
     const input = screen.getByRole('textbox', { name: 'SharePoint sharing link' });
     await waitFor(() => expect(input).toBeEnabled());
     await user.type(input, 'https://pentahocloud.sharepoint.com/:u:/s/team/file?e=example');
@@ -391,8 +391,8 @@ describe('Widget', () => {
     mocks.loadRemoteLink.mockRejectedValueOnce(new Error('Invalid saved link.'));
     render(<Widget scope={verifiedScope} />);
     await screen.findByRole('grid', { name: /everyone leave timeline/i });
-    await user.click(screen.getByRole('button', { name: 'Remote file' }));
-    await user.click(screen.getByRole('button', { name: 'Remote file settings' }));
+    await user.click(screen.getByRole('button', { name: 'Remote Calendar' }));
+    await user.click(screen.getByRole('button', { name: 'Remote Calendar settings' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Could not load the saved SharePoint link.');
     await user.click(screen.getByRole('button', { name: 'Remove saved link' }));
     await waitFor(() => expect(mocks.removeRemoteLink).toHaveBeenCalledWith(verifiedScope));
@@ -410,8 +410,8 @@ describe('Widget', () => {
     });
     render(<Widget scope="hbhr:company:10:user:42" />);
     await screen.findByRole('grid', { name: /everyone leave timeline/i });
-    await user.click(screen.getByRole('button', { name: 'Remote file' }));
-    await user.click(screen.getByRole('button', { name: 'Remote file settings' }));
+    await user.click(screen.getByRole('button', { name: 'Remote Calendar' }));
+    await user.click(screen.getByRole('button', { name: 'Remote Calendar settings' }));
     const input = screen.getByRole('textbox', { name: 'SharePoint sharing link' });
     await waitFor(() => expect(input).toBeEnabled());
     await user.type(input, 'https://pentahocloud.sharepoint.com/:u:/s/team/file?e=example');
@@ -428,14 +428,14 @@ describe('Widget', () => {
     mocks.loadRemoteLink.mockImplementationOnce(() => new Promise<string>((resolve) => { finishLoad = resolve; }));
     const { rerender } = render(<Widget scope="hbhr:company:10:user:42" />);
     await screen.findByRole('grid', { name: /everyone leave timeline/i });
-    await user.click(screen.getByRole('button', { name: 'Remote file' }));
-    await user.click(screen.getByRole('button', { name: 'Remote file settings' }));
+    await user.click(screen.getByRole('button', { name: 'Remote Calendar' }));
+    await user.click(screen.getByRole('button', { name: 'Remote Calendar settings' }));
     expect(screen.getByRole('textbox', { name: 'SharePoint sharing link' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Refresh team leave' })).toBeDisabled();
     rerender(<Widget scope="hbhr:company:11:user:42" />);
     await act(async () => finishLoad('https://pentahocloud.sharepoint.com/:u:/s/team/file?e=example'));
-    await user.click(screen.getByRole('button', { name: 'Remote file' }));
-    await user.click(screen.getByRole('button', { name: 'Remote file settings' }));
+    await user.click(screen.getByRole('button', { name: 'Remote Calendar' }));
+    await user.click(screen.getByRole('button', { name: 'Remote Calendar settings' }));
     await waitFor(() => expect(screen.getByRole('textbox', { name: 'SharePoint sharing link' })).toBeEnabled());
     expect(screen.getByRole('textbox', { name: 'SharePoint sharing link' })).toHaveValue('');
   });
@@ -448,8 +448,8 @@ describe('Widget', () => {
     mocks.removeRemoteLink.mockRejectedValueOnce(new Error('Storage unavailable.'));
     render(<Widget scope="hbhr:company:10:user:42" />);
     await screen.findByRole('grid', { name: /everyone leave timeline/i });
-    await user.click(screen.getByRole('button', { name: 'Remote file' }));
-    await user.click(screen.getByRole('button', { name: 'Remote file settings' }));
+    await user.click(screen.getByRole('button', { name: 'Remote Calendar' }));
+    await user.click(screen.getByRole('button', { name: 'Remote Calendar settings' }));
     await user.click(await screen.findByRole('button', { name: 'Remove saved link' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Could not remove the saved SharePoint link.');
     expect(screen.getByRole('textbox', { name: 'SharePoint sharing link' })).toHaveValue(link);
@@ -471,8 +471,8 @@ describe('Widget', () => {
     });
     const { unmount } = render(<Widget scope={manualScope} />);
     await screen.findByRole('grid', { name: /everyone leave timeline/i });
-    await user.click(screen.getByRole('button', { name: 'Remote file' }));
-    await user.click(screen.getByRole('button', { name: 'Remote file settings' }));
+    await user.click(screen.getByRole('button', { name: 'Remote Calendar' }));
+    await user.click(screen.getByRole('button', { name: 'Remote Calendar settings' }));
     const input = screen.getByRole('textbox', { name: 'SharePoint sharing link' });
     await waitFor(() => expect(input).toBeEnabled());
     await user.type(input, link);
@@ -480,22 +480,22 @@ describe('Widget', () => {
     await screen.findByText(/File coverage:/);
     await waitFor(() => expect(mocks.saveRemoteLink).toHaveBeenCalledWith(manualScope, link));
     await user.click(screen.getByRole('button', { name: /^Close$/ }));
-    await user.click(screen.getByRole('button', { name: 'Live HBHR' }));
-    await user.click(screen.getByRole('button', { name: /^Remote file$/ }));
+    await user.click(screen.getByRole('button', { name: 'HBHR Calendar' }));
+    await user.click(screen.getByRole('button', { name: /^Remote Calendar$/ }));
     await waitFor(() => expect(mocks.fetchRemoteCalendar).toHaveBeenCalledTimes(2));
     unmount();
     render(<Widget scope={manualScope} />);
     await screen.findByRole('grid', { name: /everyone leave timeline/i });
     expect(mocks.fetchRemoteCalendar).toHaveBeenCalledTimes(2);
-    await user.click(screen.getByRole('button', { name: /^Remote file$/ }));
+    await user.click(screen.getByRole('button', { name: /^Remote Calendar$/ }));
     await waitFor(() => expect(mocks.fetchRemoteCalendar).toHaveBeenCalledTimes(3));
-    await user.click(screen.getByRole('button', { name: 'Remote file settings' }));
+    await user.click(screen.getByRole('button', { name: 'Remote Calendar settings' }));
     await user.click(screen.getByRole('button', { name: 'Remove saved link' }));
     await waitFor(() => expect(screen.getByRole('textbox', { name: 'SharePoint sharing link' })).toHaveValue(''));
     await user.click(screen.getByRole('button', { name: /^Close$/ }));
-    await user.click(screen.getByRole('button', { name: 'Live HBHR' }));
-    await user.click(screen.getByRole('button', { name: /^Remote file$/ }));
-    await waitFor(() => expect(screen.getByText('Open Remote file settings to connect a SharePoint file.')).toBeVisible());
+    await user.click(screen.getByRole('button', { name: 'HBHR Calendar' }));
+    await user.click(screen.getByRole('button', { name: /^Remote Calendar$/ }));
+    await waitFor(() => expect(screen.getByText('Open Remote Calendar settings to connect a SharePoint file.')).toBeVisible());
     expect(mocks.fetchRemoteCalendar).toHaveBeenCalledTimes(3);
   });
 
@@ -505,12 +505,12 @@ describe('Widget', () => {
     mocks.loadRemoteLink.mockImplementationOnce(() => new Promise<string | null>((resolve) => { finishLoad = resolve; }));
     render(<Widget scope="hbhr:company:10:user:42" />);
     await screen.findByRole('grid', { name: /everyone leave timeline/i });
-    await user.click(screen.getByRole('button', { name: /^Remote file$/ }));
-    await user.click(screen.getByRole('button', { name: 'Live HBHR' }));
+    await user.click(screen.getByRole('button', { name: /^Remote Calendar$/ }));
+    await user.click(screen.getByRole('button', { name: 'HBHR Calendar' }));
     await act(async () => finishLoad('https://pentahocloud.sharepoint.com/:u:/s/team/file?e=example'));
     expect(mocks.fetchRemoteCalendar).not.toHaveBeenCalled();
-    await user.click(screen.getByRole('button', { name: /^Remote file$/ }));
-    await waitFor(() => expect(screen.getByText('Open Remote file settings to connect a SharePoint file.')).toBeVisible());
+    await user.click(screen.getByRole('button', { name: /^Remote Calendar$/ }));
+    await waitFor(() => expect(screen.getByText('Open Remote Calendar settings to connect a SharePoint file.')).toBeVisible());
     expect(mocks.fetchRemoteCalendar).not.toHaveBeenCalled();
   });
 
@@ -521,7 +521,7 @@ describe('Widget', () => {
     mocks.fetchRemoteCalendar.mockRejectedValueOnce(new Error('Allow SharePoint access, then connect again.'));
     render(<Widget scope="hbhr:company:10:user:42" />);
     await screen.findByRole('grid', { name: /everyone leave timeline/i });
-    await user.click(screen.getByRole('button', { name: /^Remote file$/ }));
+    await user.click(screen.getByRole('button', { name: /^Remote Calendar$/ }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Allow SharePoint access, then connect again.');
     expect(mocks.fetchRemoteCalendar).toHaveBeenCalledTimes(1);
   });
@@ -539,15 +539,15 @@ describe('Widget', () => {
     });
     render(<Widget scope="hbhr:manual:example" />);
     await screen.findByRole('grid', { name: /everyone leave timeline/i });
-    await user.click(screen.getByRole('button', { name: /^Remote file$/ }));
+    await user.click(screen.getByRole('button', { name: /^Remote Calendar$/ }));
     await screen.findByText(/File coverage:/);
     saved = null;
-    await user.click(screen.getByRole('button', { name: 'Remote file settings' }));
+    await user.click(screen.getByRole('button', { name: 'Remote Calendar settings' }));
     await user.click(screen.getByRole('button', { name: 'Connect' }));
     await waitFor(() => expect(saved).toBe(link));
   });
 
-  it('aborts an automatic refresh when switching back to Live HBHR', async () => {
+  it('aborts an automatic refresh when switching back to HBHR Calendar', async () => {
     const user = userEvent.setup();
     const link = 'https://pentahocloud.sharepoint.com/:u:/s/team/file?e=example';
     let requestSignal: AbortSignal | undefined;
@@ -558,9 +558,9 @@ describe('Widget', () => {
     });
     render(<Widget scope="hbhr:company:10:user:42" />);
     await screen.findByRole('grid', { name: /everyone leave timeline/i });
-    await user.click(screen.getByRole('button', { name: /^Remote file$/ }));
+    await user.click(screen.getByRole('button', { name: /^Remote Calendar$/ }));
     await waitFor(() => expect(requestSignal).toBeDefined());
-    await user.click(screen.getByRole('button', { name: 'Live HBHR' }));
+    await user.click(screen.getByRole('button', { name: 'HBHR Calendar' }));
     expect(requestSignal?.aborted).toBe(true);
   });
 
@@ -570,16 +570,16 @@ describe('Widget', () => {
     mocks.fetchRemoteCalendar.mockRejectedValueOnce(new Error('Connection failed.'));
     const { rerender } = render(<Widget scope="hbhr:manual:first" />);
     await screen.findByRole('grid', { name: /everyone leave timeline/i });
-    await user.click(screen.getByRole('button', { name: /^Remote file$/ }));
-    await user.click(screen.getByRole('button', { name: 'Remote file settings' }));
+    await user.click(screen.getByRole('button', { name: /^Remote Calendar$/ }));
+    await user.click(screen.getByRole('button', { name: 'Remote Calendar settings' }));
     await user.type(screen.getByRole('textbox', { name: 'SharePoint sharing link' }), link);
     await user.click(screen.getByRole('button', { name: 'Connect' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Connection failed.');
     await user.click(screen.getByRole('button', { name: /^Close$/ }));
-    await user.click(screen.getByRole('button', { name: 'Live HBHR' }));
-    await user.click(screen.getByRole('button', { name: /^Remote file$/ }));
+    await user.click(screen.getByRole('button', { name: 'HBHR Calendar' }));
+    await user.click(screen.getByRole('button', { name: /^Remote Calendar$/ }));
     expect(mocks.fetchRemoteCalendar).toHaveBeenCalledTimes(1);
-    await user.click(screen.getByRole('button', { name: 'Remote file settings' }));
+    await user.click(screen.getByRole('button', { name: 'Remote Calendar settings' }));
     await user.type(screen.getByRole('textbox', { name: 'SharePoint sharing link' }), link);
     mocks.fetchRemoteCalendar.mockResolvedValueOnce({
       calendar: resultForMonth(new Date().toISOString().slice(0, 7)),
@@ -589,7 +589,7 @@ describe('Widget', () => {
     await user.click(screen.getByRole('button', { name: 'Connect' }));
     await screen.findByRole('button', { name: 'Remove saved link' });
     rerender(<Widget scope="hbhr:manual:second" />);
-    await user.click(screen.getByRole('button', { name: /^Remote file$/ }));
+    await user.click(screen.getByRole('button', { name: /^Remote Calendar$/ }));
     expect(mocks.fetchRemoteCalendar).toHaveBeenCalledTimes(2);
   });
 
@@ -599,16 +599,16 @@ describe('Widget', () => {
     mocks.loadRemoteLink.mockResolvedValue(link);
     render(<Widget scope="hbhr:company:10:user:42" />);
     await screen.findByRole('grid', { name: /everyone leave timeline/i });
-    const settings = screen.getByRole('button', { name: 'Remote file settings' });
+    const settings = screen.getByRole('button', { name: 'Remote Calendar settings' });
     await user.click(settings);
-    expect(await screen.findByRole('dialog', { name: 'Remote file settings' })).toBeVisible();
+    expect(await screen.findByRole('dialog', { name: 'Remote Calendar settings' })).toBeVisible();
     await waitFor(() => expect(screen.getByRole('textbox', { name: 'SharePoint sharing link' })).toHaveValue(link));
     await waitFor(() => expect(screen.getByRole('textbox', { name: 'SharePoint sharing link' })).toHaveFocus());
-    expect(screen.getByRole('button', { name: 'Live HBHR' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: 'HBHR Calendar' })).toHaveAttribute('aria-pressed', 'true');
     expect(mocks.fetchRemoteCalendar).not.toHaveBeenCalled();
     await user.click(screen.getByRole('button', { name: /^Close$/ }));
     await waitFor(() => expect(settings).toHaveFocus());
-    expect(screen.getByRole('button', { name: 'Live HBHR' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: 'HBHR Calendar' })).toHaveAttribute('aria-pressed', 'true');
   });
 
   it('focuses an available control while the remote settings link loads', async () => {
@@ -617,7 +617,7 @@ describe('Widget', () => {
     mocks.loadRemoteLink.mockImplementationOnce(() => new Promise<string | null>((resolve) => { finishLoad = resolve; }));
     render(<Widget scope="hbhr:company:10:user:42" />);
     await screen.findByRole('grid', { name: /everyone leave timeline/i });
-    await user.click(screen.getByRole('button', { name: 'Remote file settings' }));
+    await user.click(screen.getByRole('button', { name: 'Remote Calendar settings' }));
     await waitFor(() => expect(screen.getByRole('button', { name: 'Allow SharePoint access' })).toHaveFocus());
     await act(async () => finishLoad(null));
     expect(screen.getByRole('textbox', { name: 'SharePoint sharing link' })).toBeEnabled();
@@ -634,13 +634,13 @@ describe('Widget', () => {
     });
     render(<Widget scope="hbhr:company:10:user:42" />);
     await screen.findByRole('grid', { name: /everyone leave timeline/i });
-    await user.click(screen.getByRole('button', { name: 'Remote file settings' }));
+    await user.click(screen.getByRole('button', { name: 'Remote Calendar settings' }));
     await waitFor(() => expect(screen.getByRole('textbox', { name: 'SharePoint sharing link' })).toHaveValue(link));
-    await user.click(screen.getByRole('button', { name: 'Connect and use Remote file' }));
+    await user.click(screen.getByRole('button', { name: 'Connect and use Remote Calendar' }));
     await waitFor(() => expect(mocks.fetchRemoteCalendar).toHaveBeenCalledWith(link, expect.any(AbortSignal)));
     expect(mocks.fetchRemoteCalendar).toHaveBeenCalledTimes(1);
     await user.click(screen.getByRole('button', { name: /^Close$/ }));
-    expect(screen.getByRole('button', { name: /^Remote file$/ })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: /^Remote Calendar$/ })).toHaveAttribute('aria-pressed', 'true');
     expect(await screen.findByText(/File coverage:/)).toBeVisible();
   });
 
@@ -649,7 +649,7 @@ describe('Widget', () => {
     render(<Widget scope={scope} />);
     expect(await screen.findByRole('grid', { name: /everyone leave timeline/i })).toBeVisible();
     expect(screen.queryByText('Everyone shows data visible to your account. HBHR may return incomplete data. Counts reflect the filters.')).not.toBeInTheDocument();
-    expect(mocks.fetchEveryoneCalendar).toHaveBeenCalledWith(expect.any(String), expect.any(AbortSignal));
+    expect(mocks.fetchEveryoneCalendar).toHaveBeenCalledWith(expect.any(String), expect.any(AbortSignal), false);
     expect(screen.getByRole('rowheader', { name: 'Rowan Lake' })).toBeVisible();
     expect(screen.queryByRole('heading', { name: 'Warning days' })).not.toBeInTheDocument();
     expect(screen.queryByRole('spinbutton', { name: /Warn at/ })).not.toBeInTheDocument();
@@ -741,7 +741,7 @@ describe('Widget', () => {
 
     await user.click(screen.getByRole('button', { name: 'Teams' }));
     expect(await screen.findByRole('grid', { name: /team leave timeline/i })).toBeVisible();
-    expect(mocks.fetchCalendarRange).toHaveBeenLastCalledWith(`${year}-01-01`, `${year}-12-31`, ['1', '2'], expect.any(AbortSignal));
+    expect(mocks.fetchCalendarRange).toHaveBeenLastCalledWith(`${year}-01-01`, `${year}-12-31`, ['1', '2'], expect.any(AbortSignal), false);
     await user.clear(screen.getByRole('spinbutton', { name: /Warn at/ }));
     await user.type(screen.getByRole('spinbutton', { name: /Warn at/ }), '2');
     expect(screen.getByText(`${year}-01-03`)).toBeVisible();
@@ -1016,6 +1016,7 @@ describe('Widget', () => {
       expect.any(String),
       ['1', '2'],
       expect.any(AbortSignal),
+      false,
     ));
   });
 

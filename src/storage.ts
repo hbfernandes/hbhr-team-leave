@@ -2,6 +2,9 @@ import { defaultWorkspace, type Group, type Preferences, type Workspace } from '
 
 const STORAGE_PREFIX = 'hbhr:workspace:';
 const REMOTE_LINK_PREFIX = 'hbhr:remote-link:';
+const PUBLISH_LINK_PREFIX = 'hbhr:publish-link:';
+const PUBLISH_WINDOW_PREFIX = 'hbhr:publish-window:';
+const MAX_PUBLISH_WINDOW_MONTHS = 24;
 const MAX_GROUPS = 100;
 const MAX_GROUP_MEMBERS = 1_000;
 const MAX_ID_LENGTH = 128;
@@ -166,6 +169,11 @@ function remoteLinkKey(scope: string): string {
   return `${REMOTE_LINK_PREFIX}${scope}`;
 }
 
+function publishLinkKey(scope: string): string {
+  assertScope(scope);
+  return `${PUBLISH_LINK_PREFIX}${scope}`;
+}
+
 function validateRemoteLink(value: unknown): string {
   assertString(value, 'SharePoint link', 4096);
   let url: URL;
@@ -181,20 +189,95 @@ function validateRemoteLink(value: unknown): string {
   return value;
 }
 
-export async function loadRemoteLink(scope: string): Promise<string | null> {
-  const key = remoteLinkKey(scope);
+async function loadLink(key: string): Promise<string | null> {
   const stored = await chrome.storage.local.get(key);
   const value = storedValue(stored, key);
   return value === undefined ? null : validateRemoteLink(value);
 }
 
-export async function saveRemoteLink(scope: string, url: string): Promise<void> {
-  const key = remoteLinkKey(scope);
+async function saveLink(key: string, url: string): Promise<void> {
   await chrome.storage.local.set({ [key]: validateRemoteLink(url) });
+}
+
+export async function loadRemoteLink(scope: string): Promise<string | null> {
+  return loadLink(remoteLinkKey(scope));
+}
+
+export async function saveRemoteLink(scope: string, url: string): Promise<void> {
+  await saveLink(remoteLinkKey(scope), url);
 }
 
 export async function removeRemoteLink(scope: string): Promise<void> {
   await chrome.storage.local.remove(remoteLinkKey(scope));
+}
+
+export async function loadPublishLink(scope: string): Promise<string | null> {
+  return loadLink(publishLinkKey(scope));
+}
+
+export async function savePublishLink(scope: string, url: string): Promise<void> {
+  await saveLink(publishLinkKey(scope), url);
+}
+
+export async function savePublishSettings(scope: string, url: string, window: PublishWindow): Promise<void> {
+  const link = validateRemoteLink(url);
+  const settings = { monthsBefore: validateMonths(window.monthsBefore), monthsAfter: validateMonths(window.monthsAfter) };
+  await chrome.storage.local.set({ [publishLinkKey(scope)]: link, [publishWindowKey(scope)]: settings });
+}
+
+export async function removePublishLink(scope: string): Promise<void> {
+  await chrome.storage.local.remove(publishLinkKey(scope));
+}
+
+export type PublishWindow = { monthsBefore: number; monthsAfter: number };
+
+export const defaultPublishWindow: PublishWindow = { monthsBefore: 3, monthsAfter: 11 };
+
+function publishWindowKey(scope: string): string {
+  assertScope(scope);
+  return `${PUBLISH_WINDOW_PREFIX}${scope}`;
+}
+
+function validateMonths(value: unknown): number {
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 0 || value > MAX_PUBLISH_WINDOW_MONTHS) {
+    throw new Error(`Months must be a whole number from 0 to ${MAX_PUBLISH_WINDOW_MONTHS}.`);
+  }
+  return value;
+}
+
+export async function loadPublishWindow(scope: string): Promise<PublishWindow> {
+  const key = publishWindowKey(scope);
+  const stored = await chrome.storage.local.get(key);
+  const value = storedValue(stored, key) as Partial<PublishWindow> | undefined;
+  if (value === undefined) return { ...defaultPublishWindow };
+  return { monthsBefore: validateMonths(value.monthsBefore), monthsAfter: validateMonths(value.monthsAfter) };
+}
+
+export async function savePublishWindow(scope: string, window: PublishWindow): Promise<void> {
+  await chrome.storage.local.set({
+    [publishWindowKey(scope)]: { monthsBefore: validateMonths(window.monthsBefore), monthsAfter: validateMonths(window.monthsAfter) },
+  });
+}
+
+function publishPendingPrefix(scope: string): string {
+  assertScope(scope);
+  return `hbhr:publish-pending:${encodeURIComponent(scope)}:`;
+}
+
+export async function pendingPublishKeys(scope: string): Promise<string[]> {
+  const prefix = publishPendingPrefix(scope);
+  const entries = await chrome.storage.local.get(null);
+  return Object.keys(entries).filter((key) => key.startsWith(prefix));
+}
+
+export async function markPublishPending(scope: string): Promise<string> {
+  const key = `${publishPendingPrefix(scope)}${crypto.randomUUID()}`;
+  await chrome.storage.local.set({ [key]: true });
+  return key;
+}
+
+export async function clearPublishPending(keys: string[]): Promise<void> {
+  if (keys.length) await chrome.storage.local.remove(keys);
 }
 
 export function legacyUserScope(userId: string): string {

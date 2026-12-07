@@ -7,9 +7,11 @@ import {
   monthDays,
   periodMonths,
 } from './domain';
+import type { PublishWindow } from './storage';
 
 const DIRECTORY_PATH = '/people-directory';
 const CALENDAR_PATH = '/home/get-calendar';
+const ADMIN_CALENDAR_PATH = '/admin/leave/dashboard-calendar';
 const PROFILE_PATH = '/user/settings/profile';
 const PROFILE_ORIGIN = 'https://app.hbhr.io';
 const REQUEST_TIMEOUT_MS = 10_000;
@@ -41,6 +43,13 @@ export interface AccountIdentity {
   companyId: string;
   scope: string;
   source: 'authenticated-profile';
+}
+
+export interface AdminCalendarExport {
+  success: true;
+  calendar_data: unknown[];
+  coverage: { start: string; end: string };
+  extracted_on: string;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -765,6 +774,7 @@ export async function fetchCalendar(
   month: string,
   memberIds: string[],
   signal?: AbortSignal,
+  admin = false,
 ): Promise<CalendarResult> {
   const ids = Array.from(
     new Set(memberIds.filter((memberId): memberId is string => typeof memberId === 'string' && memberId.length > 0)),
@@ -772,11 +782,66 @@ export async function fetchCalendar(
   if (ids.length === 0) {
     return { leaves: [], holidays: [], warnings: [] };
   }
-  return fetchCalendarRequest(month, ids, signal);
+  return fetchCalendarRequest(month, ids, signal, admin);
 }
 
-export async function fetchEveryoneCalendar(month: string, signal?: AbortSignal): Promise<CalendarResult> {
-  return fetchCalendarRequest(month, null, signal);
+export async function fetchEveryoneCalendar(month: string, signal?: AbortSignal, admin = false): Promise<CalendarResult> {
+  return fetchCalendarRequest(month, null, signal, admin);
+}
+
+export async function fetchAdminCalendar(window: PublishWindow, signal?: AbortSignal): Promise<AdminCalendarExport> {
+  const now = new Date();
+  const year = now.getUTCFullYear();
+  const month = now.getUTCMonth();
+  const start = new Date(Date.UTC(year, month - window.monthsBefore, 1)).toISOString().slice(0, 10);
+  const end = new Date(Date.UTC(year, month + window.monthsAfter + 1, 0)).toISOString().slice(0, 10);
+  const data = await requestAdminCalendarData(start, end, signal);
+  if (data.length === 0) {
+    throw new AdapterError('The admin calendar is empty or could not be loaded.');
+  }
+  const exported: AdminCalendarExport = {
+    success: true,
+    calendar_data: data,
+    coverage: { start, end },
+    extracted_on: new Date().toISOString(),
+  };
+  const parsed = parseCalendar(exported, null);
+  if (parsed.leaves.length === 0 && parsed.holidays.length === 0 && parsed.warnings.length > 0) {
+    throw new AdapterError('The admin calendar has no usable events.');
+  }
+  return exported;
+}
+
+async function requestAdminCalendarData(start: string, end: string, signal?: AbortSignal): Promise<unknown[]> {
+  const params = new URLSearchParams({ first_day: calendarDate(start), last_day: calendarDate(end) });
+  const request = boundedSignal(signal);
+  try {
+    const response = await fetch(`${ADMIN_CALENDAR_PATH}?${params}`, {
+      method: 'GET',
+      credentials: 'same-origin',
+      cache: 'no-store',
+      headers: { Accept: 'application/json' },
+      signal: request.signal,
+    });
+    if (!response.ok) throwForResponse(response);
+    const finalUrl = response.url ? new URL(response.url, PROFILE_ORIGIN) : null;
+    if (!finalUrl || finalUrl.origin !== PROFILE_ORIGIN || finalUrl.pathname !== ADMIN_CALENDAR_PATH ||
+        (response.headers.get('content-type') ?? '').toLowerCase().includes('text/html')) {
+      throw new AdapterError('Could not verify the admin calendar response.', 'authentication');
+    }
+    let value: unknown;
+    try {
+      value = await response.json();
+    } catch {
+      throw new AdapterError('The admin calendar response was malformed.');
+    }
+    if (!isRecord(value) || !Array.isArray(value.data) || value.success === false || value.error) {
+      throw new AdapterError('The admin calendar is empty or could not be loaded.');
+    }
+    return value.data;
+  } finally {
+    request.dispose();
+  }
 }
 
 export async function fetchCalendarRange(
@@ -784,6 +849,7 @@ export async function fetchCalendarRange(
   end: string,
   memberIds: string[] | null,
   signal?: AbortSignal,
+  admin = false,
 ): Promise<CalendarResult> {
   const months = periodMonths(start, end);
   if (memberIds !== null && memberIds.length === 0) {
@@ -801,8 +867,8 @@ export async function fetchCalendarRange(
       if (controller.signal.aborted) throw new DOMException('Calendar request aborted.', 'AbortError');
       const index = next++;
       results[index] = memberIds === null
-        ? await fetchEveryoneCalendar(months[index], controller.signal)
-        : await fetchCalendar(months[index], memberIds, controller.signal);
+        ? await fetchEveryoneCalendar(months[index], controller.signal, admin)
+        : await fetchCalendar(months[index], memberIds, controller.signal, admin);
     }
     if (controller.signal.aborted) throw new DOMException('Calendar request aborted.', 'AbortError');
   }
@@ -834,8 +900,14 @@ async function fetchCalendarRequest(
   month: string,
   ids: string[] | null,
   signal?: AbortSignal,
+  admin = false,
 ): Promise<CalendarResult> {
   const days = monthDays(month);
+
+  if (admin) {
+    const data = await requestAdminCalendarData(days[0], days[days.length - 1], signal);
+    return parseCalendar({ success: true, calendar_data: data }, ids);
+  }
 
   const params = new URLSearchParams({
     first_day: calendarDate(days[0]),
