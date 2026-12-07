@@ -141,6 +141,8 @@ function dateInRange(date: string, start: string, end: string): boolean {
 }
 
 function leaveTypeLabel(label: string, name: string | undefined): string {
+  const adminDescription = label.match(/\bon\s+leave\s*\[([^\[\]]+)\]\s*$/i);
+  if (adminDescription?.[1].trim()) return adminDescription[1].trim();
   const description = label.match(/['’]s\s+(.+?)\s+is\s+(?:approved|pending)\.?$/i);
   if (description?.[1].trim()) return description[1].trim();
   if (name && label.toLowerCase().startsWith(name.toLowerCase())) {

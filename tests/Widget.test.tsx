@@ -30,7 +30,8 @@ const mocks = vi.hoisted(() => ({
   subscribeWorkspace: vi.fn(),
 }));
 
-vi.mock('../src/adapter', () => ({
+vi.mock('../src/adapter', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../src/adapter')>(),
   fetchCalendar: mocks.fetchCalendar,
   fetchCalendarRange: mocks.fetchCalendarRange,
   fetchDirectory: mocks.fetchDirectory,
@@ -1083,6 +1084,44 @@ describe('Widget', () => {
     expect(approved.querySelector('.leave-block')).not.toHaveAttribute('title');
     await user.click(screen.getByRole('checkbox', { name: 'Show pending' }));
     expect(screen.getByLabelText(/Mira Vale, .*03: pending/).querySelector('.timeline__tooltip')?.textContent).toBe(`${date}: Sick Leave (pending)`);
+  });
+
+  it('displays admin and existing remote descriptions in month and year views', async () => {
+    const user = userEvent.setup();
+    const month = new Date().toISOString().slice(0, 7);
+    const year = month.slice(0, 4);
+    const initial = defaultWorkspace();
+    initial.preferences.calendarSource = 'remote';
+    mocks.loadWorkspace.mockResolvedValue(initial);
+    mocks.loadRemoteLink.mockResolvedValue('https://example.sharepoint.com/calendar.json');
+    const { parseRemoteCalendar } = await vi.importActual<typeof import('../src/remote')>('../src/remote');
+    mocks.fetchRemoteCalendar.mockResolvedValue(parseRemoteCalendar({
+      success: true,
+      coverage: { start: `${year}-01-01`, end: `${year}-12-31` },
+      extracted_on: '2026-01-02T03:04:05Z',
+      calendar_data: [
+        { type: 'leave', id: 'admin', user_id: '1', start: `${month}-03`, end: `${month}-03`, status: 'approved', only_text: 'Avery Stone is on leave [Holidays/Annual Leave]' },
+        { type: 'leave', id: 'legacy', user_id: '1', start: `${month}-04`, end: `${month}-04`, status: 'approved', only_text: "Avery Stone's Training is approved" },
+        { type: 'leave', id: 'pending', user_id: '2', start: `${month}-03`, end: `${month}-03`, status: 'pending', only_text: 'Mira Vale on leave [  Training  ]' },
+        { type: 'leave', id: 'unknown', user_id: '99', start: `${month}-03`, end: `${month}-03`, status: 'approved', only_text: 'Another Person on leave [Study Leave]' },
+        { type: 'leave', id: 'invalid', user_id: '3', start: `${month}-03`, end: `${month}-03`, status: 'approved', only_text: 'Rowan Lake on leave []' },
+        { type: 'leave', id: 'blank', user_id: '3', start: `${month}-04`, end: `${month}-04`, status: 'approved', only_text: 'Rowan Lake on leave [   ]' },
+        { type: 'leave', id: 'suffix', user_id: '3', start: `${month}-05`, end: `${month}-05`, status: 'approved', only_text: 'Rowan Lake on leave [Training] extra' },
+      ],
+    }));
+    render(<Widget scope={scope} />);
+    const admin = await screen.findByRole('gridcell', { name: `Avery Stone, ${month}-03: approved, Holidays/Annual Leave` });
+    expect(admin.querySelector('.timeline__tooltip')).toHaveTextContent(`${month}-03: Holidays/Annual Leave (approved)`);
+    expect(screen.getByRole('gridcell', { name: `Avery Stone, ${month}-04: approved, Training` })).toBeVisible();
+    expect(screen.getByRole('gridcell', { name: `Unknown employee (99), ${month}-03: approved, Study Leave` })).toBeVisible();
+    expect(screen.getByRole('gridcell', { name: `Rowan Lake, ${month}-03: approved, Rowan Lake on leave []` })).toBeVisible();
+    expect(screen.getByRole('gridcell', { name: `Rowan Lake, ${month}-04: approved, Rowan Lake on leave [ ]` })).toBeVisible();
+    expect(screen.getByRole('gridcell', { name: `Rowan Lake, ${month}-05: approved, Rowan Lake on leave [Training] extra` })).toBeVisible();
+    await user.click(screen.getByRole('checkbox', { name: 'Show pending' }));
+    expect(screen.getByRole('gridcell', { name: `Mira Vale, ${month}-03: pending, Training` })).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Year' }));
+    expect(screen.getByRole('img', { name: `Avery Stone, ${month}-03: Holidays/Annual Leave (approved)` })).toBeVisible();
+    expect(screen.getByRole('img', { name: `Mira Vale, ${month}-03: Training (pending)` })).toBeVisible();
   });
 
   it('preserves missing member IDs after directory refresh fails', async () => {

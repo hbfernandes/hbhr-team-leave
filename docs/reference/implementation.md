@@ -4,7 +4,7 @@ title: Implementation reference
 description: Current UI behavior, HBHR contracts, storage limits and validation evidence.
 status: stable
 last_reviewed: 2026-12-04
-generated: { by: github-copilot, at: "2026-12-04T17:54:31Z" }
+generated: { by: github-copilot, at: "2026-12-07T16:05:11Z" }
 ---
 
 # Facts
@@ -31,7 +31,7 @@ generated: { by: github-copilot, at: "2026-12-04T17:54:31Z" }
 - Defaults: Everyone mode, Month period, **Live HBHR** calendar source, no selected team, pending off and warning threshold 3. Threshold accepts integers 1–1000. Selected team, pending, threshold, and calendar source persist; period, anchor date, and mode do not. The view always stays expanded, including when a saved workspace has a legacy collapsed preference.
 - Both modes offer Week, Month, 3 months and Year. Weeks run Monday–Sunday; three months start with the anchor month; years run January–December. Previous/next move by the selected period, and Today uses the current UTC date. Switching periods and modes keeps the anchor date; month or year navigation clamps the day when necessary. Year month headings open that month.
 - The current UTC day's column has a stronger amber outline spanning its day header, member rows and daily summary, with a brighter border in dark theme. The header carries `aria-current="date"`. In Year, a narrower outline marks the exact day across the timeline. The outline stays behind the sticky employee names during horizontal scrolling. It updates on render and does not change leave/holiday shading or intercept cell tooltips.
-- Approved blocks show A; optional pending blocks show P. Approved takes precedence when both occur for a person/day. Leave tooltips show the date, leave type and status on hover or keyboard focus. They extract the leave type from the possessive description format and from a matching directory name followed by "is on"; unrecognized descriptions are shown unchanged. Leave cells and summary cells use a help cursor.
+- Approved blocks show A; optional pending blocks show P. Approved takes precedence when both occur for a person/day. Leave tooltips show the date, leave type and status on hover or keyboard focus. They extract the leave type from admin descriptions ending in `on leave [type]`, possessive descriptions, and descriptions with a matching directory name followed by "is on". Unrecognized descriptions are shown unchanged. Leave cells and summary cells use a help cursor.
 - Daily summary always shows approved and additional pending counts, even when pending blocks are hidden. Each person counts once per date, and additional pending excludes people approved that same date. The hover and keyboard-focus tooltip explains counts and includes H when a holiday is present.
 - **Show pending** changes pending-block visibility and includes additional pending in warning thresholds; it does not suppress pending summary counts.
 - Year uses a horizontally scrollable daily timeline at 10 pixels per day. Each bar shows a contiguous visible part of a leave record; the full record dates, leave type and status appear on hover or keyboard focus. The accessible label also identifies the employee. Approved leave takes precedence on overlapping days, and pending bars follow **Show pending**. Bars are clipped to the selected year. Year has no daily summary row; open a month for daily counts.
