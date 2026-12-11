@@ -3,8 +3,8 @@ type: reference
 title: Implementation reference
 description: Current UI behavior, HBHR contracts, storage limits and validation evidence.
 status: stable
-last_reviewed: 2026-12-04
-generated: { by: github-copilot, at: "2026-12-07T21:36:09Z" }
+last_reviewed: 2026-12-11
+generated: { by: github-copilot, at: "2026-12-11T18:29:08Z" }
 ---
 
 # Facts
@@ -31,7 +31,9 @@ generated: { by: github-copilot, at: "2026-12-07T21:36:09Z" }
 - Defaults: Everyone mode, Month period, **HBHR Calendar** calendar source, no selected team, pending off and warning threshold 3. Threshold accepts integers 1–1000. Selected team, pending, threshold, and calendar source persist; period, anchor date, and mode do not. The view always stays expanded, including when a saved workspace has a legacy collapsed preference.
 - Both modes offer Week, Month, 3 months and Year. Weeks run Monday–Sunday; three months start with the anchor month; years run January–December. Previous/next move by the selected period, and Today uses the current UTC date. Switching periods and modes keeps the anchor date; month or year navigation clamps the day when necessary. Year month headings open that month.
 - The current UTC day's column has a stronger amber outline spanning its day header, member rows and daily summary, with a brighter border in dark theme. The header carries `aria-current="date"`. In Year, a narrower outline marks the exact day across the timeline. The outline stays behind the sticky employee names during horizontal scrolling. It updates on render and does not change leave/holiday shading or intercept cell tooltips.
-- Approved blocks show A; optional pending blocks show P. Approved takes precedence when both occur for a person/day. Leave tooltips show the date, leave type and status on hover or keyboard focus. They extract the leave type from admin descriptions ending in `on leave [type]`, possessive descriptions, and descriptions with a matching directory name followed by "is on". Unrecognized descriptions are shown unchanged. Leave cells and summary cells use a help cursor.
+- Leave indicators derive a color and short label from the recognized type name. Approved indicators have a solid fill; optional pending indicators have a striped fill in the same color. Approved leave has priority when both occur for a person/day. The centered legend above the timeline lists the leave types currently shown, sorted by name. Year bars use the same colors and fills, without short labels. Leave tooltips show the date, leave type and status on hover or keyboard focus.
+- Type extraction recognizes admin descriptions ending in `on leave [type]` and descriptions beginning with `You are on`. It also recognizes possessive descriptions and descriptions with a matching directory name followed by `is on`. It keeps the rest of the type name unchanged, including `leave` at the end. Unrecognized descriptions (including malformed `You are on leave [...]` strings) keep their original tooltip, use the neutral `?` indicator (`Unknown leave type` in the legend), and are not hashed. Leave cells and summary cells use a help cursor.
+- The [indicator algorithm][leave-indicator] applies Unicode NFKC, trims and collapses whitespace, and converts the type name to lowercase. It hashes the UTF-8 bytes with 32-bit FNV-1a, then derives hue, saturation and lightness from the hash. Text uses black or white for at least 4.5:1 contrast against the solid fill. Stripes blend the fill toward the opposite extreme to keep that contrast. The first letters of two words, or first two characters of one word, form the label. Color and label collisions are possible. Matching names use the same indicators across sources and users with the same algorithm version. Different wording or spelling can produce different indicators. See [ADR 0008][adr-0008].
 - Daily summary always shows approved and additional pending counts, even when pending blocks are hidden. Each person counts once per date, and additional pending excludes people approved that same date. The hover and keyboard-focus tooltip explains counts and includes H when a holiday is present.
 - **Show pending** changes pending-block visibility and includes additional pending in warning thresholds; it does not suppress pending summary counts.
 - Year uses a horizontally scrollable daily timeline at 10 pixels per day. Each bar shows a contiguous visible part of a leave record; the full record dates, leave type and status appear on hover or keyboard focus. The accessible label also identifies the employee. Approved leave takes precedence on overlapping days, and pending bars follow **Show pending**. Bars are clipped to the selected year. Year has no daily summary row; open a month for daily counts.
@@ -111,15 +113,18 @@ Automated fixtures do not certify current live HBHR behavior or imply Chrome Web
 # Source of Truth
 
 - [Runtime architecture][architecture] links the implementing files.
-- [Tests][widget-tests], [adapter tests][adapter-tests], [remote tests][remote-tests], [storage tests][storage-tests], [domain tests][domain-tests], [asset tests][asset-tests] and [browser tests][browser-tests] provide executable evidence.
+- [Tests][widget-tests], [leave-indicator tests][leave-indicator-tests], [adapter tests][adapter-tests], [remote tests][remote-tests], [storage tests][storage-tests], [domain tests][domain-tests], [asset tests][asset-tests] and [browser tests][browser-tests] provide executable evidence.
 - [Build workflow][build-workflow] and [version check][version-check] define delivered build automation.
 - [Release workflow][release-workflow], [patch updater][patch-updater] and [release-script tests][release-tests] define manual GitHub publishing and next-version preparation.
 - HBHR itself remains authoritative for employee records and leave approvals.
 
 [installation]: ../runbooks/installation.md
 [adr-0005]: ../decisions/0005-remote-calendar-file-source.md
+[adr-0008]: ../decisions/0008-deterministic-leave-type-indicators.md
+[leave-indicator]: ../../src/leave-indicator.ts
 [architecture]: ../architecture/extension.md
 [widget-tests]: ../../tests/Widget.test.tsx
+[leave-indicator-tests]: ../../tests/leave-indicator.test.ts
 [adapter-tests]: ../../tests/adapter.test.ts
 [remote-tests]: ../../tests/remote.test.ts
 [storage-tests]: ../../tests/storage.test.ts

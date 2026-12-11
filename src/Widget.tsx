@@ -20,6 +20,7 @@ import {
   type CalendarResult,
   type Employee,
   type Group,
+  type Leave,
   type Preferences,
   type TimelinePeriod,
   type Workspace,
@@ -27,6 +28,7 @@ import {
 import { fetchCalendar, fetchCalendarRange, fetchDirectory, fetchEveryoneCalendar } from './adapter';
 import { fetchRemoteCalendar, type RemoteCalendar } from './remote';
 import { AdminPublisher } from './AdminPublisher';
+import { extractLeaveType, leaveIndicator, unknownLeaveIndicator, type LeaveIndicator } from './leave-indicator';
 import {
   exportGroups,
   inspectWorkspace,
@@ -139,18 +141,6 @@ function createGroupId(groups: Group[]): string {
 
 function dateInRange(date: string, start: string, end: string): boolean {
   return date >= start && date <= end;
-}
-
-function leaveTypeLabel(label: string, name: string | undefined): string {
-  const adminDescription = label.match(/\bon\s+leave\s*\[([^\[\]]+)\]\s*$/i);
-  if (adminDescription?.[1].trim()) return adminDescription[1].trim();
-  const description = label.match(/['’]s\s+(.+?)\s+is\s+(?:approved|pending)\.?$/i);
-  if (description?.[1].trim()) return description[1].trim();
-  if (name && label.toLowerCase().startsWith(name.toLowerCase())) {
-    const activeLeave = label.slice(name.length).match(/^(?:\s+\([^)]*\))?\s+is on\s+(.+)$/i);
-    if (activeLeave?.[1].trim()) return activeLeave[1].trim();
-  }
-  return label;
 }
 
 function distinctValues(
@@ -1087,17 +1077,23 @@ export function Widget({ adminMode = false, scope, legacyScope }: { adminMode?: 
   const today = new Date().toISOString().slice(0, 10);
   const todayIndex = days.indexOf(today);
   const leavesByMember = new Map<string, CalendarResult['leaves']>();
+  const leaveDisplay = new Map<Leave, { label: string; indicator: LeaveIndicator }>();
   for (const leave of displayedCalendar?.leaves ?? []) {
     const memberLeaves = leavesByMember.get(leave.userId) ?? [];
     memberLeaves.push(leave);
     leavesByMember.set(leave.userId, memberLeaves);
+    const typeName = extractLeaveType(leave.label, employeeById.get(leave.userId)?.name);
+    leaveDisplay.set(leave, {
+      label: typeName ?? leave.label,
+      indicator: typeName ? leaveIndicator(typeName) : unknownLeaveIndicator,
+    });
   }
 
   function memberName(memberId: string): string {
     return employeeById.get(memberId)?.name ?? `Unknown employee (${memberId})`;
   }
 
-  function leaveFor(memberId: string, date: string): { id: string; start: string; end: string; status: 'approved' | 'pending'; label: string } | null {
+  function leaveFor(memberId: string, date: string): (Leave & { indicator: LeaveIndicator }) | null {
     if (!isCovered(date)) return null;
     const leaves = (leavesByMember.get(memberId) ?? []).filter(
       (leave) => dateInRange(date, leave.start, leave.end),
@@ -1106,7 +1102,17 @@ export function Widget({ adminMode = false, scope, legacyScope }: { adminMode?: 
     if (!leave || (leave.status === 'pending' && !workspace.preferences.pending)) {
       return null;
     }
-    return { ...leave, label: leaveTypeLabel(leave.label, employeeById.get(memberId)?.name) };
+    const display = leaveDisplay.get(leave);
+    if (!display) throw new Error('Leave display information is missing.');
+    return { ...leave, ...display };
+  }
+
+  const visibleIndicators = new Map<string, LeaveIndicator>();
+  for (const memberId of timelineMemberIds) {
+    for (const date of days) {
+      const leave = leaveFor(memberId, date);
+      if (leave) visibleIndicators.set(leave.indicator.key, leave.indicator);
+    }
   }
 
   function yearSegments(memberId: string): Array<{ startIndex: number; endIndex: number; leave: NonNullable<ReturnType<typeof leaveFor>> }> {
@@ -1193,6 +1199,17 @@ export function Widget({ adminMode = false, scope, legacyScope }: { adminMode?: 
 
   function renderTimeline(): ReactElement {
     return (
+      <>
+      {visibleIndicators.size > 0 && <section aria-label="Leave type legend" className="leave-legend">
+        <ul>
+          {Array.from(visibleIndicators.values()).sort((left, right) => left.name.localeCompare(right.name)).map((indicator) => (
+            <li key={indicator.key}>
+              <span aria-hidden="true" className="leave-block leave-block--approved" style={indicator.style}>{indicator.label}</span>
+              <span>{indicator.name}</span>
+            </li>
+          ))}
+        </ul>
+      </section>}
       <div aria-label="Leave timeline scroll area" className="timeline-shell" onScroll={repositionTimelineTooltips} ref={timelineShellRef} role="region" tabIndex={0}>
         <div aria-label={`${rangeLabel} ${mode === 'everyone' ? 'everyone' : 'team'} leave timeline`} className={`timeline timeline--${period}`} role="grid" style={timelineStyle}>
           {period === 'three-months' && (
@@ -1282,6 +1299,7 @@ export function Widget({ adminMode = false, scope, legacyScope }: { adminMode?: 
                           onMouseEnter={(event) => positionTimelineTooltip(event.currentTarget)}
                           role="img"
                           style={{
+                            ...segment.leave.indicator.style,
                             left: `${segment.startIndex / days.length * 100}%`,
                             width: `${(segment.endIndex - segment.startIndex + 1) / days.length * 100}%`,
                           }}
@@ -1309,7 +1327,7 @@ export function Widget({ adminMode = false, scope, legacyScope }: { adminMode?: 
                     >
                       {leave && (
                         <>
-                          <span aria-hidden="true" className={`leave-block leave-block--${leave.status}`}>{leave.status === 'approved' ? 'A' : 'P'}</span>
+                          <span aria-hidden="true" className={`leave-block leave-block--${leave.status}`} style={leave.indicator.style}>{leave.indicator.label}</span>
                           <span aria-hidden="true" className="timeline__tooltip">{`${date}: ${leave.label} (${leave.status})`}</span>
                         </>
                       )}
@@ -1354,6 +1372,7 @@ export function Widget({ adminMode = false, scope, legacyScope }: { adminMode?: 
           </div>}
         </div>
       </div>
+      </>
     );
   }
 

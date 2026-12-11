@@ -1238,6 +1238,40 @@ test('navigates the period views and keeps the year drill-down in Teams', async 
   await expect(root.getByRole('grid', { name: `January ${year} team leave timeline` })).toBeVisible();
 });
 
+test('shows generated type indicators and status patterns in daily and year views', async ({ page }) => {
+  await installFixtures(page);
+  await openHome(page);
+  const root = widget(page);
+  const approved = root.getByRole('gridcell', { name: `Ada Lovelace, ${CURRENT_MONTH}-03: approved, Holidays/Annual Leave` }).locator('.leave-block');
+  await expect(approved).toHaveText('HA');
+  await expect(approved).toHaveCSS('background-image', 'none');
+  const color = await approved.evaluate((element) => element.style.getPropertyValue('--leave-color'));
+  const legend = root.getByRole('region', { name: 'Leave type legend' });
+  await expect(legend).toContainText('Holidays/Annual Leave');
+  await expect(legend).not.toContainText('Sick Leave');
+  await expect(legend).not.toContainText('Leave types');
+  await expect(legend).not.toContainText('Solid: approved. Striped: pending.');
+  await root.getByRole('checkbox', { name: 'Show pending' }).check();
+  const pending = root.getByRole('gridcell', { name: `Lin Turing, ${CURRENT_MONTH}-03: pending, Sick Leave` }).locator('.leave-block');
+  await expect(pending).toHaveText('SL');
+  expect(await pending.evaluate((element) => getComputedStyle(element).backgroundImage)).toContain('repeating-linear-gradient');
+  await expect(legend).toContainText('Sick Leave');
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    const region = await legend.boundingBox();
+    const list = await legend.locator('ul').boundingBox();
+    expect(region).not.toBeNull();
+    expect(list).not.toBeNull();
+    expect(Math.abs((region!.x + region!.width / 2) - (list!.x + list!.width / 2))).toBeLessThan(1);
+  }
+  await root.getByRole('button', { name: 'Year', exact: true }).click();
+  const yearBar = root.getByRole('img', { name: `Ada Lovelace, ${CURRENT_MONTH}-03: Holidays/Annual Leave (approved)` });
+  expect(await yearBar.evaluate((element) => element.style.getPropertyValue('--leave-color'))).toBe(color);
+  await page.evaluate(() => document.body.setAttribute('data-layout-mode', 'dark'));
+  await expect(page.locator(HOST_SELECTOR)).toHaveAttribute('data-theme', 'dark');
+  expect(await yearBar.evaluate((element) => element.style.getPropertyValue('--leave-color'))).toBe(color);
+});
+
 test('shows consistent daily tooltips in each period and both modes', async ({ page }) => {
   await installFixtures(page);
   await openHome(page);
@@ -1481,6 +1515,37 @@ test('remounts once after dashboard replacement and isolates company and account
   await expect(widget(page).getByRole('grid', { name: /team leave timeline/i })).toBeVisible();
   await expect(widget(page).getByRole('combobox', { name: 'Team' })).toContainText('Account 101 (2)');
   await expectStandaloneWidget(page);
+});
+
+test('matches the white native page background only while Team Leave is open in light mode', async ({ page }) => {
+  await installFixtures(page);
+  await page.goto('/home');
+  await page.evaluate(() => {
+    const content = document.querySelector('.page-content');
+    if (!content) throw new Error('Page content is unavailable.');
+    const main = document.createElement('div');
+    main.className = 'main-content';
+    content.before(main);
+    main.append(content);
+    const style = document.createElement('style');
+    style.textContent = '.main-content, .page-content { background-color: rgb(251, 250, 249) !important; }';
+    document.head.append(style);
+  });
+  const main = page.locator('.main-content');
+  const content = page.locator('.page-content');
+  await expect(content).toHaveCSS('background-color', 'rgb(251, 250, 249)');
+  await page.locator(NAV_SELECTOR).click();
+  await expectStandaloneWidget(page);
+  await expect(main).toHaveCSS('background-color', 'rgb(255, 255, 255)');
+  await expect(content).toHaveCSS('background-color', 'rgb(255, 255, 255)');
+  await page.evaluate(() => document.body.setAttribute('data-layout-mode', 'dark'));
+  await expect(content).toHaveCSS('background-color', 'rgb(251, 250, 249)');
+  await page.evaluate(() => document.body.setAttribute('data-layout-mode', 'light'));
+  await expect(content).toHaveCSS('background-color', 'rgb(255, 255, 255)');
+  await page.goBack();
+  await expect(widget(page)).toHaveCount(0);
+  await expect(main).toHaveCSS('background-color', 'rgb(251, 250, 249)');
+  await expect(content).toHaveCSS('background-color', 'rgb(251, 250, 249)');
 });
 
 test('supports dark theme and horizontal timeline scrolling on narrow screens', async ({ page }) => {

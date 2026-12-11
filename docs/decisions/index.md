@@ -9,6 +9,7 @@
 - [0005 — Add an alternate remote calendar file source][adr-0005] — Add an optional remote SharePoint calendar JSON file source alongside the live HBHR calendar, with per-workspace link and source persistence, automatic fetch on entry or switch, cross-tenant optional host permission, metadata validation, and coverage display.
 - [0006 — Publish the admin calendar to SharePoint][adr-0006] — Publish the admin leave calendar from the Team Leave page in admin mode, using a Publish Calendar settings dialog for the SharePoint link and a Publish Calendar status dialog for the update, with verified read-back.
 - [0007 — Use one Team Leave entry in both HBHR modes][adr-0007] — Use the Team Leave header entry as the only entry point in both user and admin modes.
+- [0008 — Use deterministic leave-type indicators][adr-0008] — Derive leave-type colors and labels from normalized recognized names and mark unrecognized descriptions.
 
 [adr-0001]: 0001-use-browser-extension-for-team-leave.md
 [adr-0002]: 0002-authenticated-company-user-scope.md
@@ -17,3 +18,4 @@
 [adr-0005]: 0005-remote-calendar-file-source.md
 [adr-0006]: 0006-publish-admin-calendar-to-sharepoint.md
 [adr-0007]: 0007-unify-team-leave-navigation.md
+[adr-0008]: 0008-deterministic-leave-type-indicators.md

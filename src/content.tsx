@@ -126,6 +126,9 @@ function createHost(container: Element, mode: 'admin' | 'user'): HTMLElement {
   host.style.cssText = 'display:block;box-sizing:border-box;width:100%;min-width:0;margin:0;padding:24px 18px 60px;';
   host.setAttribute('aria-label', 'Team Leave extension section');
   host.dataset.theme = darkTheme() ? 'dark' : 'light';
+  const pageStyle = document.createElement('style');
+  pageStyle.textContent = `.main-content:has(#${HOST_ID}[data-theme="light"]), .page-content:has(#${HOST_ID}[data-theme="light"]) { background-color: #fff !important; }`;
+  host.append(pageStyle);
   const shadow = host.attachShadow({ mode: 'open' });
   const style = document.createElement('style'); style.textContent = styles; shadow.append(style);
   const heading = document.createElement('h1'); heading.textContent = 'Team leave workspace';

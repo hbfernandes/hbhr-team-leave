@@ -1087,6 +1087,32 @@ describe('Widget', () => {
     expect(screen.getByLabelText(/Mira Vale, .*03: pending/).querySelector('.timeline__tooltip')?.textContent).toBe(`${date}: Sick Leave (pending)`);
   });
 
+  it('uses the same indicator for the same type in live and remote calendars', async () => {
+    const user = userEvent.setup();
+    const month = new Date().toISOString().slice(0, 7);
+    mocks.fetchEveryoneCalendar.mockImplementation((requestedMonth: string) => {
+      const result = resultForMonth(requestedMonth);
+      result.leaves[0].label = 'You are on Training';
+      return Promise.resolve(result);
+    });
+    const remote = resultForMonth(month);
+    remote.leaves[0].label = 'Avery Stone is on leave [ training ]';
+    mocks.loadRemoteLink.mockResolvedValue('https://example.sharepoint.com/calendar.json');
+    mocks.fetchRemoteCalendar.mockResolvedValue({
+      calendar: remote,
+      coverage: { start: `${month}-01`, end: `${month}-28` },
+      extractedOn: '2026-01-02T03:04:05Z',
+    });
+    render(<Widget scope={scope} />);
+    const live = await screen.findByRole('gridcell', { name: `Avery Stone, ${month}-03: approved, Training` });
+    const liveStyle = live.querySelector('.leave-block')?.getAttribute('style');
+    expect(live.querySelector('.leave-block')).toHaveTextContent('TR');
+    await user.click(screen.getByRole('button', { name: 'Remote Calendar' }));
+    const remoteCell = await screen.findByRole('gridcell', { name: `Avery Stone, ${month}-03: approved, training` });
+    expect(remoteCell.querySelector('.leave-block')).toHaveTextContent('TR');
+    expect(remoteCell.querySelector('.leave-block')?.getAttribute('style')).toBe(liveStyle);
+  });
+
   it('displays admin and existing remote descriptions in month and year views', async () => {
     const user = userEvent.setup();
     const month = new Date().toISOString().slice(0, 7);
@@ -1104,7 +1130,7 @@ describe('Widget', () => {
         { type: 'leave', id: 'admin', user_id: '1', start: `${month}-03`, end: `${month}-03`, status: 'approved', only_text: 'Avery Stone is on leave [Holidays/Annual Leave]' },
         { type: 'leave', id: 'legacy', user_id: '1', start: `${month}-04`, end: `${month}-04`, status: 'approved', only_text: "Avery Stone's Training is approved" },
         { type: 'leave', id: 'pending', user_id: '2', start: `${month}-03`, end: `${month}-03`, status: 'pending', only_text: 'Mira Vale on leave [  Training  ]' },
-        { type: 'leave', id: 'unknown', user_id: '99', start: `${month}-03`, end: `${month}-03`, status: 'approved', only_text: 'Another Person on leave [Study Leave]' },
+        { type: 'leave', id: 'unknown', user_id: '99', start: `${month}-03`, end: `${month}-05`, status: 'approved', only_text: 'Another Person on leave [Study Leave]' },
         { type: 'leave', id: 'invalid', user_id: '3', start: `${month}-03`, end: `${month}-03`, status: 'approved', only_text: 'Rowan Lake on leave []' },
         { type: 'leave', id: 'blank', user_id: '3', start: `${month}-04`, end: `${month}-04`, status: 'approved', only_text: 'Rowan Lake on leave [   ]' },
         { type: 'leave', id: 'suffix', user_id: '3', start: `${month}-05`, end: `${month}-05`, status: 'approved', only_text: 'Rowan Lake on leave [Training] extra' },
@@ -1113,16 +1139,32 @@ describe('Widget', () => {
     render(<Widget scope={scope} />);
     const admin = await screen.findByRole('gridcell', { name: `Avery Stone, ${month}-03: approved, Holidays/Annual Leave` });
     expect(admin.querySelector('.timeline__tooltip')).toHaveTextContent(`${month}-03: Holidays/Annual Leave (approved)`);
-    expect(screen.getByRole('gridcell', { name: `Avery Stone, ${month}-04: approved, Training` })).toBeVisible();
+    expect(admin.querySelector('.leave-block')).toHaveTextContent('HA');
+    const training = screen.getByRole('gridcell', { name: `Avery Stone, ${month}-04: approved, Training` });
+    expect(training.querySelector('.leave-block')).toHaveTextContent('TR');
     expect(screen.getByRole('gridcell', { name: `Unknown employee (99), ${month}-03: approved, Study Leave` })).toBeVisible();
-    expect(screen.getByRole('gridcell', { name: `Rowan Lake, ${month}-03: approved, Rowan Lake on leave []` })).toBeVisible();
+    const unknown = screen.getByRole('gridcell', { name: `Rowan Lake, ${month}-03: approved, Rowan Lake on leave []` });
+    expect(unknown.querySelector('.leave-block')).toHaveTextContent('?');
+    const legend = screen.getByRole('region', { name: 'Leave type legend' });
+    expect(legend).toHaveTextContent('Holidays/Annual Leave');
+    expect(legend).toHaveTextContent('Unknown leave type');
+    expect(legend).not.toHaveTextContent('Rowan Lake');
     expect(screen.getByRole('gridcell', { name: `Rowan Lake, ${month}-04: approved, Rowan Lake on leave [ ]` })).toBeVisible();
     expect(screen.getByRole('gridcell', { name: `Rowan Lake, ${month}-05: approved, Rowan Lake on leave [Training] extra` })).toBeVisible();
     await user.click(screen.getByRole('checkbox', { name: 'Show pending' }));
-    expect(screen.getByRole('gridcell', { name: `Mira Vale, ${month}-03: pending, Training` })).toBeVisible();
+    const pending = screen.getByRole('gridcell', { name: `Mira Vale, ${month}-03: pending, Training` });
+    expect(pending.querySelector('.leave-block')).toHaveTextContent('TR');
+    expect(pending.querySelector('.leave-block')).toHaveClass('leave-block--pending');
+    expect(pending.querySelector('.leave-block')?.getAttribute('style')).toBe(training.querySelector('.leave-block')?.getAttribute('style'));
     await user.click(screen.getByRole('button', { name: 'Year' }));
     expect(screen.getByRole('img', { name: `Avery Stone, ${month}-03: Holidays/Annual Leave (approved)` })).toBeVisible();
-    expect(screen.getByRole('img', { name: `Mira Vale, ${month}-03: Training (pending)` })).toBeVisible();
+    const yearPending = screen.getByRole('img', { name: `Mira Vale, ${month}-03: Training (pending)` });
+    expect(yearPending).toHaveClass('timeline__year-bar--pending');
+    expect(yearPending.style.getPropertyValue('--leave-color')).toBe(training.querySelector<HTMLElement>('.leave-block')?.style.getPropertyValue('--leave-color'));
+    const longYearBar = screen.getByRole('img', { name: `Unknown employee (99), ${month}-03 to ${month}-05: Study Leave (approved)` });
+    expect(longYearBar).toHaveTextContent(`${month}-03 to ${month}-05: Study Leave (approved)`);
+    expect(longYearBar.textContent).toBe(longYearBar.querySelector('.timeline__tooltip')?.textContent);
+    expect(screen.getByRole('region', { name: 'Leave type legend' })).toHaveTextContent('SL');
   });
 
   it('preserves missing member IDs after directory refresh fails', async () => {
