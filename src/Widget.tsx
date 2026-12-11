@@ -156,6 +156,86 @@ function uniqueIds(ids: string[]): string[] {
   return Array.from(new Set(ids));
 }
 
+function OverviewMultiSelect({
+  id,
+  label,
+  allLabel,
+  options,
+  selected,
+  onChange,
+}: {
+  id: string;
+  label: string;
+  allLabel: string;
+  options: string[];
+  selected: string[];
+  onChange: (selected: string[]) => void;
+}): ReactElement {
+  const [open, setOpen] = useState(false);
+  const containerRef = useRef<HTMLDivElement>(null);
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const values = Array.from(new Set([...options, ...selected])).sort((left, right) => left.localeCompare(right));
+  const summary = selected.length === 0 ? allLabel : selected.length === 1 ? selected[0] : `${selected.length} selected`;
+
+  useEffect(() => {
+    if (!open) return;
+    function closeOutside(event: PointerEvent): void {
+      if (containerRef.current && !event.composedPath().includes(containerRef.current)) setOpen(false);
+    }
+    document.addEventListener('pointerdown', closeOutside);
+    return () => document.removeEventListener('pointerdown', closeOutside);
+  }, [open]);
+
+  return (
+    <div
+      className="overview-multiselect"
+      onBlur={(event) => {
+        if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setOpen(false);
+      }}
+      onKeyDown={(event) => {
+        if (event.key === 'Escape' && open) {
+          event.stopPropagation();
+          setOpen(false);
+          buttonRef.current?.focus();
+        }
+      }}
+      ref={containerRef}
+    >
+      <span className="overview-multiselect__label" id={`${id}-label`}>{label}</span>
+      <button
+        aria-controls={open ? `${id}-options` : undefined}
+        aria-expanded={open}
+        aria-labelledby={`${id}-label ${id}-summary`}
+        className="overview-multiselect__trigger"
+        onClick={() => setOpen(!open)}
+        ref={buttonRef}
+        type="button"
+      >
+        <span id={`${id}-summary`}>{summary}</span>
+        <span aria-hidden="true" className="overview-multiselect__arrow">▾</span>
+      </button>
+      {open && (
+        <div className="overview-multiselect__panel" id={`${id}-options`}>
+          <fieldset className="overview-multiselect__options">
+            <legend className="sr-only">{label}</legend>
+            {values.map((value) => (
+              <label className="overview-multiselect__option" key={value}>
+                <input
+                  checked={selected.includes(value)}
+                  onChange={(event) => onChange(event.target.checked ? [...selected, value] : selected.filter((item) => item !== value))}
+                  type="checkbox"
+                />
+                <span>{value}</span>
+              </label>
+            ))}
+          </fieldset>
+          <button className="overview-multiselect__clear" disabled={selected.length === 0} onClick={() => onChange([])} type="button">Clear</button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function WidgetDialog({
   children,
   description,
@@ -221,9 +301,9 @@ export function Widget({ adminMode = false, scope, legacyScope }: { adminMode?: 
   const [remoteLoading, setRemoteLoading] = useState(false);
   const [remoteError, setRemoteError] = useState('');
   const [overviewSearch, setOverviewSearch] = useState('');
-  const [overviewDepartment, setOverviewDepartment] = useState('');
-  const [overviewManager, setOverviewManager] = useState('');
-  const [overviewRegion, setOverviewRegion] = useState('');
+  const [overviewDepartment, setOverviewDepartment] = useState<string[]>([]);
+  const [overviewManager, setOverviewManager] = useState<string[]>([]);
+  const [overviewRegion, setOverviewRegion] = useState<string[]>([]);
   const [workspace, setWorkspace] = useState<Workspace>(() => defaultWorkspace());
   const [workspaceReady, setWorkspaceReady] = useState(false);
   const [legacyRecoveryAvailable, setLegacyRecoveryAvailable] = useState(false);
@@ -1029,9 +1109,9 @@ export function Widget({ adminMode = false, scope, legacyScope }: { adminMode?: 
 
   const overviewEmployees = employees.filter((employee) =>
     (!overviewSearch.trim() || employee.name.toLowerCase().includes(overviewSearch.trim().toLowerCase())) &&
-    (!overviewDepartment || employee.department === overviewDepartment) &&
-    (!overviewManager || employee.manager === overviewManager) &&
-    (!overviewRegion || employee.region === overviewRegion),
+    (overviewDepartment.length === 0 || overviewDepartment.includes(employee.department)) &&
+    (overviewManager.length === 0 || overviewManager.includes(employee.manager)) &&
+    (overviewRegion.length === 0 || overviewRegion.includes(employee.region)),
   );
   const unknownOverviewIds = uniqueIds(
     (displayedCalendar?.leaves ?? [])
@@ -1041,7 +1121,7 @@ export function Widget({ adminMode = false, scope, legacyScope }: { adminMode?: 
   const overviewMemberIds = [
     ...overviewEmployees.map((employee) => employee.id),
     ...unknownOverviewIds.filter((id) =>
-      !overviewDepartment && !overviewManager && !overviewRegion &&
+      overviewDepartment.length === 0 && overviewManager.length === 0 && overviewRegion.length === 0 &&
       `unknown employee (${id})`.toLowerCase().includes(overviewSearch.trim().toLowerCase()),
     ),
   ];
@@ -1849,27 +1929,9 @@ export function Widget({ adminMode = false, scope, legacyScope }: { adminMode?: 
                 Search employees
                 <input id="overview-search" onChange={(event) => setOverviewSearch(event.target.value)} placeholder="Employee name" value={overviewSearch} />
               </label>
-              <label className="field-label" htmlFor="overview-department">
-                Department
-                <select id="overview-department" onChange={(event) => setOverviewDepartment(event.target.value)} value={overviewDepartment}>
-                  <option value="">All departments</option>
-                  {distinctValues(employees, 'department').map((value) => <option key={value} value={value}>{value}</option>)}
-                </select>
-              </label>
-              <label className="field-label" htmlFor="overview-manager">
-                Manager
-                <select id="overview-manager" onChange={(event) => setOverviewManager(event.target.value)} value={overviewManager}>
-                  <option value="">All managers</option>
-                  {distinctValues(employees, 'manager').map((value) => <option key={value} value={value}>{value}</option>)}
-                </select>
-              </label>
-              <label className="field-label" htmlFor="overview-region">
-                Region
-                <select id="overview-region" onChange={(event) => setOverviewRegion(event.target.value)} value={overviewRegion}>
-                  <option value="">All regions</option>
-                  {distinctValues(employees, 'region').map((value) => <option key={value} value={value}>{value}</option>)}
-                </select>
-              </label>
+              <OverviewMultiSelect allLabel="All departments" id="overview-department" label="Department" onChange={setOverviewDepartment} options={distinctValues(employees, 'department')} selected={overviewDepartment} />
+              <OverviewMultiSelect allLabel="All managers" id="overview-manager" label="Manager" onChange={setOverviewManager} options={distinctValues(employees, 'manager')} selected={overviewManager} />
+              <OverviewMultiSelect allLabel="All regions" id="overview-region" label="Region" onChange={setOverviewRegion} options={distinctValues(employees, 'region')} selected={overviewRegion} />
             </div>
           )}
           {!legacyRecoveryAvailable && workspaceReady && mode === 'teams' && !selectedGroup && (

@@ -781,6 +781,30 @@ test('opens the everyone overview with an unfiltered calendar and filters the ro
   await root.getByRole('textbox', { name: 'Search employees' }).fill('Ada');
   await expect(root.getByRole('rowheader', { name: 'Ada Lovelace' })).toBeVisible();
   await expect(root.getByRole('rowheader', { name: 'Lin Turing' })).toHaveCount(0);
+  await root.getByRole('textbox', { name: 'Search employees' }).clear();
+  const requests = fixture.calendarRequests.length;
+  await root.getByRole('button', { name: 'Region All regions' }).click();
+  await root.locator('.overview-multiselect__options').click({ position: { x: 2, y: 2 } });
+  await expect(root.getByRole('button', { name: 'Region All regions' })).toHaveAttribute('aria-expanded', 'true');
+  await root.getByRole('checkbox', { name: 'East' }).check();
+  await expect(root.getByRole('rowheader', { name: 'Lin Turing' })).toHaveCount(0);
+  await root.getByRole('checkbox', { name: 'West' }).check();
+  await expect(root.getByRole('button', { name: 'Region 2 selected' })).toBeVisible();
+  await expect(root.getByRole('rowheader', { name: 'Lin Turing' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(root.getByRole('button', { name: 'Region 2 selected' })).toBeFocused();
+  await expect(root.getByRole('button', { name: 'Region 2 selected' })).toHaveAttribute('aria-expanded', 'false');
+  await root.getByRole('button', { name: 'Region 2 selected' }).click();
+  await page.locator('#hbhr-header').click();
+  await expect(root.getByRole('button', { name: 'Region 2 selected' })).toHaveAttribute('aria-expanded', 'false');
+  await root.getByRole('button', { name: 'Region 2 selected' }).focus();
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Tab');
+  await expect(root.getByRole('button', { name: 'Region 2 selected' })).toHaveAttribute('aria-expanded', 'false');
+  expect(fixture.calendarRequests).toHaveLength(requests);
 });
 
 test('requires SharePoint permission and displays a remote calendar', async ({ page, context }) => {
@@ -1662,6 +1686,10 @@ test('passes axe for extension UI while excluding minimal host-native fixture', 
 
   const results = await new AxeBuilder({ page }).exclude('#native-host-fixture').analyze();
   expect(results.violations).toEqual([]);
+  await widget(page).getByRole('button', { name: 'Region All regions' }).click();
+  const filterResults = await new AxeBuilder({ page }).exclude('#native-host-fixture').analyze();
+  expect(filterResults.violations).toEqual([]);
+  await page.keyboard.press('Escape');
   await widget(page).getByRole('button', { name: 'Remote Calendar settings' }).click();
   const dialogResults = await new AxeBuilder({ page }).exclude('#native-host-fixture').analyze();
   expect(dialogResults.violations).toEqual([]);

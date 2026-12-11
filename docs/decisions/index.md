@@ -10,6 +10,7 @@
 - [0006 — Publish the admin calendar to SharePoint][adr-0006] — Publish the admin leave calendar from the Team Leave page in admin mode, using a Publish Calendar settings dialog for the SharePoint link and a Publish Calendar status dialog for the update, with verified read-back.
 - [0007 — Use one Team Leave entry in both HBHR modes][adr-0007] — Use the Team Leave header entry as the only entry point in both user and admin modes.
 - [0008 — Use deterministic leave-type indicators][adr-0008] — Derive leave-type colors and labels from normalized recognized names and mark unrecognized descriptions.
+- [0009 — Use multi-select filters in Everyone mode][adr-0009] — Use temporary checkbox dropdowns with OR-within-filter and AND-across-filter matching for Everyone-mode Department, Manager, and Region filters.
 
 [adr-0001]: 0001-use-browser-extension-for-team-leave.md
 [adr-0002]: 0002-authenticated-company-user-scope.md
@@ -19,3 +20,4 @@
 [adr-0006]: 0006-publish-admin-calendar-to-sharepoint.md
 [adr-0007]: 0007-unify-team-leave-navigation.md
 [adr-0008]: 0008-deterministic-leave-type-indicators.md
+[adr-0009]: 0009-use-multi-select-filters-in-everyone-mode.md

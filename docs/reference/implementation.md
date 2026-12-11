@@ -4,7 +4,7 @@ title: Implementation reference
 description: Current UI behavior, HBHR contracts, storage limits and validation evidence.
 status: stable
 last_reviewed: 2026-12-11
-generated: { by: github-copilot, at: "2026-12-11T18:29:08Z" }
+generated: { by: github-copilot, at: "2026-12-11T18:38:22Z" }
 ---
 
 # Facts
@@ -26,7 +26,7 @@ generated: { by: github-copilot, at: "2026-12-11T18:29:08Z" }
 - Everyone shows a timeline and counts for the visible roster, without Teams summary counters, coverage watch or its threshold. Name search and department, manager, and region filters also filter the counts. Calendar members absent from the directory are shown as unknown and reported when their leave intersects the displayed period, including those with hidden pending leave; metadata filters exclude them.
 - An empty cell does not confirm availability. Everyone assumes that the unfiltered calendar includes leave visible to the account; completeness is not verified for all accounts.
 - Create, edit, rename and delete teams; deletion asks for confirmation. One employee can belong to multiple teams.
-- Text search is trimmed, case-insensitive **name-only** substring matching. Department, manager and region are separate exact filters combined with search.
+- Text search is trimmed, case-insensitive **name-only** substring matching. In Everyone, Department, Manager and Region use multi-select filters. A match needs any selected value within each filter and must meet all active filters and the search. No selections means all values. Selected values remain removable if a directory refresh removes them. Team editor filters remain single-select.
 - Matching selected employees appear first under **Selected members**, followed by a divider and **Other employees**. Filters also apply to selected employees; no hidden member is automatically removed. Missing saved IDs remain preserved with a warning; directory-only picker rows cannot individually remove unresolved IDs.
 - Defaults: Everyone mode, Month period, **HBHR Calendar** calendar source, no selected team, pending off and warning threshold 3. Threshold accepts integers 1–1000. Selected team, pending, threshold, and calendar source persist; period, anchor date, and mode do not. The view always stays expanded, including when a saved workspace has a legacy collapsed preference.
 - Both modes offer Week, Month, 3 months and Year. Weeks run Monday–Sunday; three months start with the anchor month; years run January–December. Previous/next move by the selected period, and Today uses the current UTC date. Switching periods and modes keeps the anchor date; month or year navigation clamps the day when necessary. Year month headings open that month.

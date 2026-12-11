@@ -301,6 +301,84 @@ button:disabled {
   margin: 16px 24px;
 }
 
+.overview-multiselect {
+  min-width: 0;
+  position: relative;
+}
+
+.overview-multiselect:has(.overview-multiselect__panel) {
+  z-index: 4;
+}
+
+.overview-multiselect__label {
+  color: var(--hbhr-muted);
+  display: block;
+  font-size: 12px;
+  font-weight: 500;
+  margin-bottom: 4px;
+}
+
+.overview-multiselect__trigger {
+  border: 1px solid var(--hbhr-line);
+  border-radius: 2px;
+  justify-content: space-between;
+  min-height: 36px;
+  padding: 9px 12px;
+  text-align: left;
+  width: 100%;
+}
+
+.overview-multiselect__trigger > span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.overview-multiselect__arrow {
+  flex: none;
+}
+
+.overview-multiselect__panel {
+  background: var(--hbhr-surface);
+  border: 1px solid var(--hbhr-line-strong);
+  border-radius: 2px;
+  box-shadow: var(--hbhr-shadow);
+  left: 0;
+  min-width: 100%;
+  position: absolute;
+  top: calc(100% + 4px);
+}
+
+.overview-multiselect__options {
+  border: 0;
+  margin: 0;
+  max-height: 220px;
+  min-width: 0;
+  overflow-y: auto;
+  padding: 6px;
+}
+
+.overview-multiselect__option {
+  align-items: flex-start;
+  color: var(--hbhr-ink);
+  cursor: pointer;
+  display: flex;
+  gap: 8px;
+  overflow-wrap: anywhere;
+  padding: 5px 6px;
+}
+
+.overview-multiselect__option:hover {
+  background: var(--hbhr-faint);
+}
+
+.overview-multiselect__clear {
+  border-radius: 2px;
+  margin: 0 6px 6px;
+  min-height: 30px;
+  padding: 4px 8px;
+}
+
 .calendar-status {
   margin: 16px 24px;
 }

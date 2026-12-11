@@ -831,11 +831,65 @@ describe('Widget', () => {
     render(<Widget scope={scope} />);
     expect(await screen.findByText(/1 calendar member not found in the directory/)).toBeVisible();
     expect(screen.getByRole('rowheader', { name: /Unknown employee \(4\)/ })).toBeVisible();
-    await user.selectOptions(screen.getByRole('combobox', { name: 'Region' }), 'West');
+    await user.click(screen.getByRole('button', { name: 'Region All regions' }));
+    await user.click(screen.getByRole('checkbox', { name: 'West' }));
     expect(screen.getByRole('rowheader', { name: 'Mira Vale' })).toBeVisible();
     expect(screen.queryByRole('rowheader', { name: 'Avery Stone' })).not.toBeInTheDocument();
     expect(screen.queryByRole('rowheader', { name: /Unknown employee/ })).not.toBeInTheDocument();
     expect(screen.getByRole('gridcell', { name: /-03: 0 confirmed, 1 additional pending$/ })).toBeVisible();
+  });
+
+  it('combines multiple everyone filter values and clears them without refetching', async () => {
+    const user = userEvent.setup();
+    render(<Widget scope={scope} />);
+    await screen.findByRole('rowheader', { name: 'Avery Stone' });
+    const calls = mocks.fetchEveryoneCalendar.mock.calls.length;
+
+    await user.click(screen.getByRole('button', { name: 'Department All departments' }));
+    await user.click(screen.getByRole('checkbox', { name: 'Engineering' }));
+    expect(screen.queryByRole('rowheader', { name: 'Rowan Lake' })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('checkbox', { name: 'Research' }));
+    expect(screen.getByRole('button', { name: 'Department 2 selected' })).toBeVisible();
+    expect(screen.getByRole('rowheader', { name: 'Mira Vale' })).toBeVisible();
+    expect(screen.getByRole('rowheader', { name: 'Rowan Lake' })).toBeVisible();
+
+    await user.click(screen.getByRole('button', { name: 'Region All regions' }));
+    expect(screen.queryByRole('checkbox', { name: 'Engineering' })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('checkbox', { name: 'East' }));
+    expect(screen.getByRole('rowheader', { name: 'Avery Stone' })).toBeVisible();
+    expect(screen.getByRole('rowheader', { name: 'Rowan Lake' })).toBeVisible();
+    expect(screen.queryByRole('rowheader', { name: 'Mira Vale' })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Manager All managers' }));
+    await user.click(screen.getByRole('checkbox', { name: 'Casey Hill' }));
+    expect(screen.getByRole('rowheader', { name: 'Rowan Lake' })).toBeVisible();
+    expect(screen.queryByRole('rowheader', { name: 'Avery Stone' })).not.toBeInTheDocument();
+    await user.type(screen.getByRole('textbox', { name: 'Search employees' }), 'Rowan');
+    expect(screen.getByRole('rowheader', { name: 'Rowan Lake' })).toBeVisible();
+    expect(screen.queryByRole('rowheader', { name: 'Avery Stone' })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Region East' }));
+    await user.keyboard('{Escape}');
+    expect(screen.getByRole('button', { name: 'Region East' })).toHaveFocus();
+    expect(screen.getByRole('button', { name: 'Region East' })).toHaveAttribute('aria-expanded', 'false');
+    await user.click(screen.getByRole('button', { name: 'Region East' }));
+    await user.click(screen.getByRole('button', { name: 'Clear' }));
+    expect(screen.getByRole('button', { name: 'Region All regions' })).toBeVisible();
+    expect(mocks.fetchEveryoneCalendar).toHaveBeenCalledTimes(calls);
+  });
+
+  it('keeps a removed directory value selected and removable after refresh', async () => {
+    const user = userEvent.setup();
+    mocks.fetchDirectory.mockResolvedValueOnce(employees).mockResolvedValueOnce(employees.filter((employee) => employee.region !== 'West'));
+    render(<Widget scope={scope} />);
+    await screen.findByRole('rowheader', { name: 'Mira Vale' });
+    await user.click(screen.getByRole('button', { name: 'Region All regions' }));
+    await user.click(screen.getByRole('checkbox', { name: 'West' }));
+    await user.click(screen.getByRole('button', { name: 'Refresh team leave' }));
+    await waitFor(() => expect(mocks.fetchDirectory).toHaveBeenCalledTimes(2));
+    await user.click(screen.getByRole('button', { name: 'Region West' }));
+    expect(screen.getByRole('checkbox', { name: 'West' })).toBeChecked();
+    await user.click(screen.getByRole('checkbox', { name: 'West' }));
+    expect(screen.getByRole('rowheader', { name: 'Avery Stone' })).toBeVisible();
   });
 
   it('does not show an empty everyone calendar as available when the directory fails', async () => {
