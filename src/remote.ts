@@ -65,7 +65,7 @@ export function fetchRemoteCalendar(url: string, signal: AbortSignal): Promise<R
       if (!isRecord(message)) {
         reject(new AdapterError('The remote calendar response was invalid.'));
       } else if (typeof message.error === 'string') {
-        reject(new AdapterError(message.error));
+        reject(new AdapterError(message.error, message.openFileSuggested === true ? 'sharepoint-access' : 'malformed'));
       } else {
         try {
           resolve(parseRemoteCalendar(message.data));

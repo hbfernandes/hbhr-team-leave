@@ -407,7 +407,7 @@ async function readRemoteCalendar(message, parentSignal) {
     });
     if (!isSharePointUrl(new URL(response.url)) || response.status === 401 || response.status === 403 ||
         (response.headers.get('content-type') ?? '').toLowerCase().includes('text/html')) {
-      return { error: 'Sign in to SharePoint and confirm that you can access the file.' };
+      return { error: 'Sign in to SharePoint and confirm that you can access the file.', openFileSuggested: true };
     }
     if (!response.ok) return { error: `SharePoint request failed (${response.status}).` };
     if (!response.body) return { error: 'The SharePoint file could not be read.' };
@@ -440,7 +440,7 @@ async function readRemoteCalendar(message, parentSignal) {
     return { data };
   } catch (error) {
     if (controller.signal.aborted) return { error: 'The SharePoint request timed out or was cancelled.' };
-    return { error: 'Could not read the SharePoint file. Check your connection, or open SharePoint and sign in.' };
+    return { error: 'Could not read the SharePoint file. Check your connection or SharePoint sign-in.', openFileSuggested: true };
   } finally {
     clearTimeout(timer);
     parentSignal.removeEventListener('abort', abort);

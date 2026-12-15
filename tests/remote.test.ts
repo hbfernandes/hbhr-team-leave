@@ -53,6 +53,18 @@ describe('remote calendar metadata', () => {
       await expect(request).rejects.toMatchObject({ name: 'AbortError' });
       expect(disconnect).toHaveBeenCalledOnce();
     });
+
+    it('marks worker access errors for the recovery action', async () => {
+      let receive: (value: unknown) => void = () => undefined;
+      vi.stubGlobal('chrome', { runtime: { connect: () => ({
+        postMessage: vi.fn(), disconnect: vi.fn(),
+        onMessage: { addListener: (listener: (value: unknown) => void) => { receive = listener; } },
+        onDisconnect: { addListener: () => undefined },
+      }) } });
+      const request = fetchRemoteCalendar('https://example.sharepoint.com/file', new AbortController().signal);
+      receive({ error: 'Access failed.', openFileSuggested: true });
+      await expect(request).rejects.toMatchObject({ message: 'Access failed.', code: 'sharepoint-access' });
+    });
   });
 
   it.each([
@@ -76,11 +88,14 @@ interface ProbePort {
   disconnect: () => void;
 }
 
-function workerHarness(options: { permission?: boolean; response?: Response; rulesFail?: boolean } = {}) {
+function workerHarness(options: { permission?: boolean; response?: Response; rulesFail?: boolean; fetchFails?: boolean } = {}) {
   const connections: Array<(port: ProbePort) => void> = [];
-  const fetchMock = vi.fn(async (_url: string, _options: RequestInit) => options.response ?? new Response(JSON.stringify(payload), {
-    headers: { 'content-type': 'application/json' },
-  }));
+  const fetchMock = vi.fn(async (_url: string, _options: RequestInit) => {
+    if (options.fetchFails) throw new TypeError('Network failure');
+    return options.response ?? new Response(JSON.stringify(payload), {
+      headers: { 'content-type': 'application/json' },
+    });
+  });
   const updateSessionRules = vi.fn(async (_rules: unknown) => {
     if (options.rulesFail) throw new Error('Rule installation failed');
   });
@@ -160,19 +175,29 @@ describe('remote worker security', () => {
     const login = workerHarness({ response: remoteResponse('<html>sign in</html>', 'text/html') });
     login.connect(login.port);
     login.listeners[0]({ url: validUrl });
-    expect(await login.result).toEqual({ error: 'Sign in to SharePoint and confirm that you can access the file.' });
+    expect(await login.result).toEqual({ error: 'Sign in to SharePoint and confirm that you can access the file.', openFileSuggested: true });
   });
 
   it.each([
-    [remoteResponse('', 'text/plain', 403), 'Sign in to SharePoint and confirm that you can access the file.'],
-    [remoteResponse('', 'text/plain', 503), 'SharePoint request failed (503).'],
-    [remoteResponse('{}', 'application/json', 200, 'https://other.example/file'), 'Sign in to SharePoint and confirm that you can access the file.'],
-    [remoteResponse('not JSON'), 'The SharePoint file is not valid JSON.'],
-  ])('reports an invalid remote response as an error', async (response, error) => {
+    [remoteResponse('', 'text/plain', 403), { error: 'Sign in to SharePoint and confirm that you can access the file.', openFileSuggested: true }],
+    [remoteResponse('', 'text/plain', 503), { error: 'SharePoint request failed (503).' }],
+    [remoteResponse('{}', 'application/json', 200, 'https://other.example/file'), { error: 'Sign in to SharePoint and confirm that you can access the file.', openFileSuggested: true }],
+    [remoteResponse('not JSON'), { error: 'The SharePoint file is not valid JSON.' }],
+  ])('reports an invalid remote response as an error', async (response, result) => {
     const harness = workerHarness({ response });
     harness.connect(harness.port);
     harness.listeners[0]({ url: validUrl });
-    expect(await harness.result).toEqual({ error });
+    expect(await harness.result).toEqual(result);
+  });
+
+  it('suggests opening the file when the request fails', async () => {
+    const harness = workerHarness({ fetchFails: true });
+    harness.connect(harness.port);
+    harness.listeners[0]({ url: validUrl });
+    expect(await harness.result).toEqual({
+      error: 'Could not read the SharePoint file. Check your connection or SharePoint sign-in.',
+      openFileSuggested: true,
+    });
   });
 
   it('fetches a supported link with the session and normalizes its download parameter', async () => {

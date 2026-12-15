@@ -25,7 +25,7 @@ import {
   type TimelinePeriod,
   type Workspace,
 } from './domain';
-import { fetchCalendar, fetchCalendarRange, fetchDirectory, fetchEveryoneCalendar } from './adapter';
+import { AdapterError, fetchCalendar, fetchCalendarRange, fetchDirectory, fetchEveryoneCalendar } from './adapter';
 import { fetchRemoteCalendar, type RemoteCalendar } from './remote';
 import { AdminPublisher } from './AdminPublisher';
 import { extractLeaveType, leaveIndicator, unknownLeaveIndicator, type LeaveIndicator } from './leave-indicator';
@@ -300,6 +300,7 @@ export function Widget({ adminMode = false, scope, legacyScope }: { adminMode?: 
   const [remoteCalendar, setRemoteCalendar] = useState<RemoteCalendar | null>(null);
   const [remoteLoading, setRemoteLoading] = useState(false);
   const [remoteError, setRemoteError] = useState('');
+  const [remoteAccessErrorUrl, setRemoteAccessErrorUrl] = useState('');
   const [overviewSearch, setOverviewSearch] = useState('');
   const [overviewDepartment, setOverviewDepartment] = useState<string[]>([]);
   const [overviewManager, setOverviewManager] = useState<string[]>([]);
@@ -364,6 +365,10 @@ export function Widget({ adminMode = false, scope, legacyScope }: { adminMode?: 
   const selectedGroupId = workspace.preferences.selectedGroupId;
   const activeSource = calendarSource === 'remote' && remoteScope === scope ? 'remote' : 'hbhr';
   const remoteSettingsAvailable = activeSource === 'remote' || activeDialog === 'remote';
+  const showOpenSharePoint = activeSource === 'remote' && remoteAccessErrorUrl !== '';
+  const displayedRemoteError = remoteError && showOpenSharePoint
+    ? `${remoteError} Select Open SharePoint, sign in if needed, and select ${activeDialog === 'remote' ? 'Connect' : 'Refresh'}.`
+    : remoteError;
   const selectedGroup = workspace.groups.find((group) => group.id === selectedGroupId) ?? null;
   const selectedMemberKey = selectedGroup?.memberIds.join(',') ?? '';
   const { start: rangeStart, end: rangeEnd } = periodRange(anchorDate, period);
@@ -409,6 +414,7 @@ export function Widget({ adminMode = false, scope, legacyScope }: { adminMode?: 
     setRemoteCalendar(null);
     setRemoteLoading(false);
     setRemoteError('');
+    setRemoteAccessErrorUrl('');
     setActiveDialog(null);
     calendarKeyRef.current = '';
     calendarValueKeyRef.current = '';
@@ -994,6 +1000,7 @@ export function Widget({ adminMode = false, scope, legacyScope }: { adminMode?: 
     setRemoteCalendar(null);
     setRemoteLoading(false);
     setRemoteError('');
+    setRemoteAccessErrorUrl('');
     setLastRefreshedAt(null);
     setRemoteScope(source === 'remote' ? scope : '');
     setCalendarSource(source);
@@ -1018,6 +1025,7 @@ export function Widget({ adminMode = false, scope, legacyScope }: { adminMode?: 
       const result = await fetchRemoteCalendar(url.trim(), controller.signal);
       if (!controller.signal.aborted && remoteController.current === controller) {
         setRemoteCalendar(result);
+        setRemoteAccessErrorUrl('');
         setLastRefreshedAt(new Date().toISOString());
         if (persistLink) {
           let saved = false;
@@ -1046,6 +1054,7 @@ export function Widget({ adminMode = false, scope, legacyScope }: { adminMode?: 
     } catch (error) {
       if (!controller.signal.aborted && remoteController.current === controller) {
         setRemoteError(errorMessage(error, 'Could not load the remote calendar.'));
+        setRemoteAccessErrorUrl(error instanceof AdapterError && error.code === 'sharepoint-access' ? url.trim() : '');
       }
     } finally {
       if (!controller.signal.aborted && remoteController.current === controller) {
@@ -1053,6 +1062,10 @@ export function Widget({ adminMode = false, scope, legacyScope }: { adminMode?: 
         remoteController.current = null;
       }
     }
+  }
+
+  function openRemoteSharePoint(): void {
+    window.open(remoteAccessErrorUrl, '_blank', 'noopener,noreferrer');
   }
 
   async function forgetRemoteLink(): Promise<void> {
@@ -1069,6 +1082,7 @@ export function Widget({ adminMode = false, scope, legacyScope }: { adminMode?: 
       await remove;
       if (remoteContext.current === context) {
         setSavedRemoteUrl('');
+        setRemoteAccessErrorUrl('');
         setRemoteLinkReadFailed(false);
         setRemoteUrl('');
         setRemoteCalendar(null);
@@ -1752,6 +1766,7 @@ export function Widget({ adminMode = false, scope, legacyScope }: { adminMode?: 
                 setRemoteCalendar(null);
                 setRemoteLoading(false);
                 setRemoteError('');
+                setRemoteAccessErrorUrl('');
                 if (activeSource === 'remote') setLastRefreshedAt(null);
               }}
               required
@@ -1761,10 +1776,11 @@ export function Widget({ adminMode = false, scope, legacyScope }: { adminMode?: 
           </label>
           <p className="precision-note">Allow SharePoint access, then enter the link and select Connect. A successful link is saved on this browser for this workspace. The file may contain employees and leave outside your HBHR directory. File access is separate from HBHR access.</p>
           {remoteLoading && <p className="status-message">Loading remote calendar...</p>}
-          {remoteError && <p className="status-message status-message--error" role="alert">{remoteError}</p>}
+          {displayedRemoteError && <p className="status-message status-message--error" role="alert">{displayedRemoteError}</p>}
           <div className="dialog-actions">
             <button data-dialog-autofocus={remoteLinkLoading ? true : undefined} onClick={() => void openSharePointAccess()} type="button">Allow SharePoint access</button>
             {(savedRemoteUrl || remoteLinkReadFailed) && <button disabled={remoteLinkLoading} onClick={() => void forgetRemoteLink()} type="button">Remove saved link</button>}
+            {showOpenSharePoint && <button onClick={openRemoteSharePoint} type="button">Open SharePoint</button>}
             <button disabled={remoteLoading || remoteLinkLoading} type="submit">{activeSource === 'remote' ? 'Connect' : 'Connect and use Remote Calendar'}</button>
             <button onClick={closeDialog} type="button">Close</button>
           </div>
@@ -1847,6 +1863,7 @@ export function Widget({ adminMode = false, scope, legacyScope }: { adminMode?: 
                 <SettingsIcon />
               </button>
             </div>}
+            {showOpenSharePoint && activeDialog !== 'remote' && <button onClick={openRemoteSharePoint} type="button">Open SharePoint</button>}
             <button aria-label="Refresh team leave" disabled={directoryStatus === 'loading' || calendarStatus === 'loading' || remoteLoading || remoteLinkLoading} onClick={handleRefresh} type="button">
               Refresh
             </button>
@@ -1912,7 +1929,7 @@ export function Widget({ adminMode = false, scope, legacyScope }: { adminMode?: 
                 </p>}
                 {!remoteCalendar && !remoteLoading && !remoteLinkLoading && !remoteError && <p className="precision-note">Open Remote Calendar settings to connect a SharePoint file.</p>}
                 {remoteLoading && activeDialog !== 'remote' && <p className="status-message">Loading remote calendar...</p>}
-                {remoteError && activeDialog !== 'remote' && <p className="status-message status-message--error" role="alert">{remoteError}</p>}
+                {displayedRemoteError && activeDialog !== 'remote' && <p className="status-message status-message--error" role="alert">{displayedRemoteError}</p>}
             </section>}
             <p className="refresh-note" aria-live="polite">{formatLastRefreshed(lastRefreshedAt)}</p>
           </div>}

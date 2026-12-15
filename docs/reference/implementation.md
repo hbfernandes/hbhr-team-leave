@@ -4,7 +4,7 @@ title: Implementation reference
 description: Current UI behavior, HBHR contracts, storage limits and validation evidence.
 status: stable
 last_reviewed: 2026-12-15
-generated: { by: github-copilot, at: "2026-12-15T18:27:00Z" }
+generated: { by: github-copilot, at: "2026-12-15T19:28:50Z" }
 ---
 
 # Facts
@@ -48,6 +48,7 @@ generated: { by: github-copilot, at: "2026-12-15T18:27:00Z" }
 - Its **Remote Calendar settings** button opens the dialog without changing the source or fetching. In the dialog, **Connect and use Remote Calendar** connects and validates the entered link, sets **Remote Calendar** as active, and fetches the file.
 - Per [ADR 0004][adr-0004], both verified company-and-user workspaces (`hbhr:company:<companyId>:user:<userId>`) and manual-labeled workspaces (`hbhr:manual:<label>`) save a successfully connected, validated remote link in Chrome local storage scoped to the current workspace. Manual workspace labels are user-managed and can be reused by another user in the same browser profile. Local extension storage is not encrypted, and a SharePoint sharing link may be sensitive. Saved links remain scoped, excluded from exports, and removable via an explicit remove action (or replaced when a connection succeeds with a different validated link).
 - Switching away from **Remote Calendar** to **HBHR Calendar** aborts any active remote fetch and clears in-memory remote calendar data, error state and refresh state, while keeping the saved link in local storage.
+- The UI shows **Open SharePoint** in the **Remote Calendar settings** dialog, or to the left of **Refresh** when that dialog is closed. It shows this button only for HTTP `401` or `403`, an HTML response, a final URL outside `sharepoint.com`, or an uncaught `fetch` error. Timeouts, interrupted runtime ports, other HTTP status errors, and invalid file content do not show it. The button opens the failed link in a new tab, even on a first connection. It remains visible while you try again. The UI removes the button after a file read, another error, a source switch to **HBHR Calendar**, or a link edit or removal. The extension saves a link only after it reads and checks the file.
 - Fetched remote leave records stay only in memory while **Remote Calendar** is active and are not persisted or included in team exports; the saved remote link is also excluded from team exports.
 - SharePoint applies its own sharing and authentication settings to each requested link; link access is governed by SharePoint rather than guaranteed to require authentication in every configuration.
 - The employee directory remains HBHR `/people-directory` in both modes. The UI warns that remote file access is separate from HBHR access. Unknown calendar members in Everyone mode follow the existing unknown-member reporting and are excluded by metadata filters.

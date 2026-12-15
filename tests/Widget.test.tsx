@@ -10,6 +10,7 @@ import {
   type Group,
   type Workspace,
 } from '../src/domain';
+import { AdapterError } from '../src/adapter';
 
 const mocks = vi.hoisted(() => ({
   exportGroups: vi.fn(),
@@ -154,6 +155,107 @@ describe('Widget', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     setupMocks();
+  });
+
+  it('offers the saved file after an access error until a refresh succeeds', async () => {
+    const user = userEvent.setup();
+    const link = 'https://pentahocloud.sharepoint.com/:u:/s/team/file?e=example';
+    const open = vi.spyOn(window, 'open').mockImplementation(() => null);
+    mocks.loadRemoteLink.mockResolvedValue(link);
+    mocks.fetchRemoteCalendar.mockRejectedValueOnce(new AdapterError('SharePoint access failed.', 'sharepoint-access'));
+    mocks.fetchRemoteCalendar.mockRejectedValueOnce(new AdapterError('SharePoint access failed again.', 'sharepoint-access'));
+    let finishRefresh: (value: unknown) => void = () => undefined;
+    mocks.fetchRemoteCalendar.mockImplementationOnce(() => new Promise((resolve) => { finishRefresh = resolve; }));
+    render(<Widget scope={scope} />);
+    await screen.findByRole('grid', { name: /everyone leave timeline/i });
+    expect(screen.queryByRole('button', { name: 'Open SharePoint' })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Remote Calendar' }));
+    const button = await screen.findByRole('button', { name: 'Open SharePoint' });
+    expect(screen.getByRole('alert')).toHaveTextContent('Select Open SharePoint, sign in if needed, and select Refresh.');
+    expect(button.nextElementSibling).toHaveAccessibleName('Refresh team leave');
+    await user.click(button);
+    expect(open).toHaveBeenCalledWith(link, '_blank', 'noopener,noreferrer');
+    await user.click(screen.getByRole('button', { name: 'Refresh team leave' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('SharePoint access failed again.');
+    expect(screen.getByRole('button', { name: 'Open SharePoint' })).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Refresh team leave' }));
+    expect(screen.getByRole('button', { name: 'Open SharePoint' })).toBeVisible();
+    await act(async () => finishRefresh({
+      calendar: resultForMonth(new Date().toISOString().slice(0, 7)),
+      coverage: { start: '2026-01-01', end: '2026-12-31' },
+      extractedOn: '2026-01-02T03:04:05Z',
+    }));
+    await screen.findByText(/^File coverage:/);
+    expect(screen.queryByRole('button', { name: 'Open SharePoint' })).not.toBeInTheDocument();
+    open.mockRestore();
+  });
+
+  it('does not offer the saved file for unrelated errors', async () => {
+    const user = userEvent.setup();
+    mocks.loadRemoteLink.mockResolvedValue('https://pentahocloud.sharepoint.com/calendar.json');
+    mocks.fetchRemoteCalendar.mockRejectedValueOnce(new AdapterError('The remote file is not valid JSON.'));
+    render(<Widget scope={scope} />);
+    await screen.findByRole('grid', { name: /everyone leave timeline/i });
+    await user.click(screen.getByRole('button', { name: 'Remote Calendar' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('The remote file is not valid JSON.');
+    expect(screen.queryByRole('button', { name: 'Open SharePoint' })).not.toBeInTheDocument();
+  });
+
+  it('offers the failed link, not an old saved link, when a different link fails to connect', async () => {
+    const user = userEvent.setup();
+    const newLink = 'https://pentahocloud.sharepoint.com/new.json';
+    const open = vi.spyOn(window, 'open').mockImplementation(() => null);
+    mocks.loadRemoteLink.mockResolvedValue('https://pentahocloud.sharepoint.com/old.json');
+    mocks.fetchRemoteCalendar.mockResolvedValueOnce({
+      calendar: resultForMonth(new Date().toISOString().slice(0, 7)),
+      coverage: { start: '2026-01-01', end: '2026-12-31' },
+      extractedOn: '2026-01-02T03:04:05Z',
+    });
+    mocks.fetchRemoteCalendar.mockRejectedValueOnce(new AdapterError('SharePoint access failed.', 'sharepoint-access'));
+    render(<Widget scope={scope} />);
+    await screen.findByRole('grid', { name: /everyone leave timeline/i });
+    await user.click(screen.getByRole('button', { name: 'Remote Calendar' }));
+    await screen.findByText(/^File coverage:/);
+    await user.click(screen.getByRole('button', { name: 'Remote Calendar settings' }));
+    const input = screen.getByRole('textbox', { name: 'SharePoint sharing link' });
+    await user.clear(input);
+    await user.type(input, newLink);
+    await user.click(screen.getByRole('button', { name: 'Connect' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('SharePoint access failed.');
+    expect(screen.getByRole('alert')).toHaveTextContent('Select Open SharePoint, sign in if needed, and select Connect.');
+    await user.click(screen.getByRole('button', { name: 'Open SharePoint' }));
+    expect(open).toHaveBeenCalledWith(newLink, '_blank', 'noopener,noreferrer');
+    await user.click(screen.getByRole('button', { name: 'Close' }));
+    await user.click(screen.getByRole('button', { name: 'Open SharePoint' }));
+    expect(open).toHaveBeenLastCalledWith(newLink, '_blank', 'noopener,noreferrer');
+    open.mockRestore();
+  });
+
+  it('offers the entered link after a first connection fails and saves it only after success', async () => {
+    const user = userEvent.setup();
+    const link = 'https://pentahocloud.sharepoint.com/calendar.json';
+    const open = vi.spyOn(window, 'open').mockImplementation(() => null);
+    mocks.fetchRemoteCalendar.mockRejectedValueOnce(new AdapterError('SharePoint access failed.', 'sharepoint-access'));
+    mocks.fetchRemoteCalendar.mockResolvedValueOnce({
+      calendar: resultForMonth(new Date().toISOString().slice(0, 7)),
+      coverage: { start: '2026-01-01', end: '2026-12-31' },
+      extractedOn: '2026-01-02T03:04:05Z',
+    });
+    render(<Widget scope={scope} />);
+    await screen.findByRole('grid', { name: /everyone leave timeline/i });
+    await user.click(screen.getByRole('button', { name: 'Remote Calendar settings' }));
+    const input = screen.getByRole('textbox', { name: 'SharePoint sharing link' });
+    await waitFor(() => expect(input).toBeEnabled());
+    await user.type(input, link);
+    await user.click(screen.getByRole('button', { name: 'Connect and use Remote Calendar' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Select Open SharePoint');
+    await user.click(screen.getByRole('button', { name: 'Open SharePoint' }));
+    expect(open).toHaveBeenCalledWith(link, '_blank', 'noopener,noreferrer');
+    expect(mocks.saveRemoteLink).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: 'Connect' }));
+    await waitFor(() => expect(mocks.saveRemoteLink).toHaveBeenCalledWith(scope, link));
+    expect(screen.queryByRole('button', { name: 'Open SharePoint' })).not.toBeInTheDocument();
+    open.mockRestore();
   });
 
   it('restores the selected source per workspace and fetches the saved remote link on entry', async () => {

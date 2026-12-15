@@ -21,6 +21,7 @@ const PROFILE_ID_PATTERN = /^[1-9][0-9]{0,127}$/;
 export type AdapterErrorCode =
   | 'authentication'
   | 'network'
+  | 'sharepoint-access'
   | 'timeout'
   | 'server'
   | 'profile-missing-company'

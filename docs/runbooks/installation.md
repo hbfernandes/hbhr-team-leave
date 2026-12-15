@@ -3,8 +3,8 @@ type: runbook
 title: Installation and verification
 description: Install or update the Chrome extension and verify it safely.
 status: stable
-last_reviewed: 2026-12-07
-generated: { by: github-copilot, at: "2026-12-07T21:36:09Z" }
+last_reviewed: 2026-12-15
+generated: { by: github-copilot, at: "2026-12-15T19:28:50Z" }
 ---
 
 # Preconditions
@@ -30,6 +30,7 @@ generated: { by: github-copilot, at: "2026-12-07T21:36:09Z" }
    - Select **Allow SharePoint access** to open the extension's SharePoint access page, then approve the optional `https://*.sharepoint.com/*` permission prompt.
    - Return to Team Leave, enter a valid HTTPS SharePoint sharing link, and select **Connect** (or **Connect and use Remote Calendar**).
    - A successfully connected link and the selected source (**HBHR Calendar** or **Remote Calendar**) are saved in Chrome local storage for the current workspace (verified or manual). Opening a workspace with **Remote Calendar** selected, or switching to **Remote Calendar**, automatically fetches its saved link if one exists.
+   - If a sign-in, permission, or network error shows **Open SharePoint**, select it in **Remote Calendar settings** or left of **Refresh**. Sign in to SharePoint if necessary. Confirm that you can access the file in that tab. Return to Team Leave. Select **Connect** in settings, or **Refresh** in the main view. The UI removes **Open SharePoint** after the extension reads the file or reports another error. File access in that tab does not make sure that the extension can read the file.
    - Switching back to **HBHR Calendar** stops any active remote fetch and clears remote calendar data from memory, while keeping the saved link in local storage. Removing a saved link does not automatically revoke optional SharePoint permission.
 7. Use **Refresh** to reload the directory and active calendar source. Import and export team definitions through **Manage teams**; exports include identifying member IDs and source scope, never leave records or saved remote links. Share only with authorized colleagues in the same company.
 8. For unpacked updates, rebuild or replace the installed files, select **Reload** on the extension card, and reload HBHR. Store-installed copies update through Chrome after approved publication; reload an already-open HBHR page to load updated content scripts.
