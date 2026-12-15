@@ -4,12 +4,28 @@ title: Publish the admin calendar to SharePoint
 description: Publish the admin calendar snapshot to a workspace-configured SharePoint JSON file from a Publish Calendar button on the Team Leave page.
 status: accepted
 created: 2026-12-07
-generated: { by: github-copilot, at: "2026-12-07T21:36:09Z" }
+generated: { by: github-copilot, at: "2026-12-15T18:27:00Z" }
+sources:
+  - id: chrome-network
+    resource: https://developer.chrome.com/docs/extensions/develop/concepts/network-requests
+    title: Chrome extension network requests
+  - id: chrome-scripting
+    resource: https://developer.chrome.com/docs/extensions/reference/api/scripting
+    title: Chrome scripting API
+  - id: chrome-offscreen
+    resource: https://developer.chrome.com/docs/extensions/reference/api/offscreen
+    title: Chrome offscreen documents
+  - id: graph-upload
+    resource: https://learn.microsoft.com/en-us/graph/api/driveitem-put-content?view=graph-rest-1.0
+    title: Microsoft Graph file update API
+  - id: sharepoint-rest
+    resource: https://learn.microsoft.com/en-us/sharepoint/dev/sp-add-ins/working-with-folders-and-files-with-rest
+    title: SharePoint file REST API
 ---
 
 # Context
 
-The extension reads a remote calendar file as described in [ADR 0005][adr-0005]. That decision does not include writing a file. An admin user needs to update a SharePoint file with the broader calendar data available from the HBHR admin dashboard.
+The extension reads a remote calendar file as described in [ADR 0004][adr-0004]. That decision does not include writing a file. An admin user needs to update a SharePoint file with the broader calendar data available from the HBHR admin dashboard.
 
 The tested admin calendar endpoint returns a `data` array. The remote reader requires `success`, `calendar_data`, `coverage`, and `extracted_on`. A tested admin export was accepted by the existing remote parser. The tests do not establish that the endpoint returns all relevant events for every account or range.
 
@@ -17,7 +33,7 @@ On 2026-12-07, a temporary extension content script on a signed-in SharePoint pa
 
 # Decision
 
-Publish the admin calendar from the **Team Leave** page. The page is the same in user and admin modes, as decided in [ADR 0007][adr-0007]. Publishing controls appear only in admin mode.
+Publish the admin calendar from the unified **Team Leave** page. Both user and admin modes share the same **Team Leave** navigation entry and page layout so publishing controls sit directly next to **Refresh** instead of splitting admin tasks into a separate page; in admin mode, live reads use `/admin/leave/dashboard-calendar` and publishing controls appear only when the admin toggle is checked on an `/admin` route.
 
 ## Publishing controls
 
@@ -90,7 +106,7 @@ When sign-in is required, the user opens the sign-in tab with the button in the 
 - The file is a snapshot, not a live feed. Readers use the updated data when they next load or refresh the remote file.
 - The file contains the returned events as received, including any HTML or other fields that the reader does not use. The admin calendar may expose more people or leave records than the reader's HBHR account can access. The user must choose an appropriately restricted destination.
 - The coverage dates describe the requested export window, not proof that HBHR returned every event in that range. Verify the endpoint's date parameters and boundary behavior. The export preserves what HBHR returns.
-- Saving a link in local extension storage has the same unencrypted-storage and shared-profile risks described in [ADR 0005][adr-0005].
+- Saving a link in local extension storage has the same unencrypted-storage and shared-profile risks described in [ADR 0004][adr-0004].
 - An update can overwrite changes made by another editor. A valid export window with no returned events is not published.
 - Replacing a file can change its modification metadata or version history. File access, retention, recovery, and sharing are governed by SharePoint.
 - The `scripting` permission lets the extension run a function in a SharePoint tab. The privacy policy and store listing describe this permission.
@@ -100,29 +116,14 @@ When sign-in is required, the user opens the sign-in tab with the button in the 
 # Related Documents
 
 - [ADR 0002 — Scope workspaces by authenticated company and user identity][adr-0002]
-- [ADR 0005 — Add an alternate remote calendar file source][adr-0005]
-- [ADR 0007 — Use one Team Leave entry in both HBHR modes][adr-0007]
+- [ADR 0004 — Add an alternate remote calendar file source][adr-0004]
 - [Extension runtime][architecture]
 - [Implementation reference][reference]
 - [Privacy policy][privacy]
 
-# Sources
-
-- [Chrome extension network requests][chrome-network]
-- [Chrome scripting API][chrome-scripting]
-- [Chrome offscreen documents][chrome-offscreen]
-- [Microsoft Graph file update API][graph-upload]
-- [SharePoint file REST API][sharepoint-rest]
-
 [adr-0002]: 0002-authenticated-company-user-scope.md
-[adr-0005]: 0005-remote-calendar-file-source.md
-[adr-0007]: 0007-unify-team-leave-navigation.md
+[adr-0004]: 0004-remote-calendar-file-source.md
 [architecture]: ../architecture/extension.md
 [reference]: ../reference/implementation.md
 [privacy]: ../../store-assets/privacy.html
-[chrome-network]: https://developer.chrome.com/docs/extensions/develop/concepts/network-requests
-[chrome-scripting]: https://developer.chrome.com/docs/extensions/reference/api/scripting
-[chrome-offscreen]: https://developer.chrome.com/docs/extensions/reference/api/offscreen
-[graph-upload]: https://learn.microsoft.com/en-us/graph/api/driveitem-put-content?view=graph-rest-1.0
-[sharepoint-rest]: https://learn.microsoft.com/en-us/sharepoint/dev/sp-add-ins/working-with-folders-and-files-with-rest
 

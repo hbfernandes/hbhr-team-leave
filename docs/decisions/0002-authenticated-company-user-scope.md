@@ -4,7 +4,7 @@ title: Scope workspaces by authenticated company and user identity
 description: Use strict authenticated profile evidence for automatic workspace isolation and explicit recovery for ambiguous legacy data.
 status: accepted
 created: 2026-10-08
-generated: { by: github-copilot, at: "2026-10-08T00:00:00Z" }
+generated: { by: github-copilot, at: "2026-12-15T18:27:00Z" }
 ---
 
 # Context
@@ -45,4 +45,3 @@ When the verified destination is missing and the user-only legacy key exists, sh
 - [Runtime architecture](../architecture/extension.md)
 - [Implementation reference](../reference/implementation.md)
 - [Installation and verification](../runbooks/installation.md)
-- [Authenticated account identity specification](../../.vscode/specs/authenticated-account-identity.md)

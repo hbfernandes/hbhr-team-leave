@@ -4,7 +4,7 @@ title: Use a browser extension for team leave overlap
 description: Choose a local Chrome extension over external applications, scripts and manual reporting for custom-team leave visibility.
 status: accepted
 created: 2026-10-02
-generated: { by: github-copilot, at: "2026-10-02T00:00:00Z" }
+generated: { by: github-copilot, at: "2026-12-15T18:27:00Z" }
 ---
 
 # Context
@@ -25,7 +25,7 @@ Key selection criteria are:
 
 Implement an independent **Chrome Manifest V3 extension** with narrowly matched content scripts and local extension storage. Add a Team Leave navigation entry opening an extension-owned section on the HBHR origin. Fetch the directory/calendar using the signed-in session, calculate overlaps locally, retain HR responses in memory and persist only scoped team definitions/preferences.
 
-Do not create a background service, copy session credentials, modify HR records or send HR data to a developer-operated backend. Team sharing remains explicit import/export rather than automatic synchronization. Support Chrome first, matching the agreed deployment scope.
+Do not create a developer-operated backend, copy session credentials, modify HR records or send HR data to an external server. (Later, [ADR 0004][adr-0004] added a minimal extension service worker solely for opt-in cross-origin SharePoint reads.) Team sharing remains explicit import/export rather than automatic synchronization. Support Chrome first, matching the agreed deployment scope.
 
 This provides a persistent, testable UI in the user's existing workflow while avoiding a separate authentication integration or HR-data hosting service. It is a companion integration, not an official vendor feature or a way to expand HBHR permissions.
 
@@ -65,6 +65,9 @@ Reconsider this choice if HBHR offers an equivalent native feature or supported 
 
 # Related Documents
 
+- [ADR 0004 — Add an alternate remote calendar file source][adr-0004]
 - [Runtime architecture](../architecture/extension.md)
 - [Current implementation and limitations](../reference/implementation.md)
 - [Installation and verification](../runbooks/installation.md)
+
+[adr-0004]: 0004-remote-calendar-file-source.md

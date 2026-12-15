@@ -3,7 +3,7 @@ type: architecture
 title: Extension runtime
 description: Runtime components, account boundaries and local data ownership.
 status: stable
-generated: { by: github-copilot, at: "2026-12-07T21:36:09Z" }
+generated: { by: github-copilot, at: "2026-12-15T18:27:00Z" }
 ---
 
 # Context
@@ -50,12 +50,14 @@ React/ReactDOM, TypeScript and Vite produce a bundled IIFE. Vitest/Testing Libra
 
 Local storage avoids a new HR-data backend but does not centrally manage or automatically share teams. Import/export is a user-controlled copy. HBHR DOM and response contracts can change and require adapter updates; the company marker is currently tied to an account-specific Livewire component and has not been validated across every permission/account configuration. Date-only overlap cannot infer partial-day hours, schedules, capacity or holiday eligibility.
 
+Multi-month views (`3 months` and `Year`) reuse the existing monthly `/home/get-calendar` request shape (capped at three concurrent requests) rather than unverified multi-month query ranges, trading extra requests for predictable contract behavior. The `Year` view uses `10 px/day` bars instead of monthly summary markers so leave dates and durations stay visible without an excessively wide grid. Leave-type indicators are derived deterministically on the client from normalized recognized type names (falling back to `?` for unrecognized descriptions) so colors match across users and sources without a shared palette backend or hashing potential personal text in unrecognized descriptions.
+
 # Data Ownership
 
 HBHR owns employee/leave records. The extension parses the profile response off-page, retains only the required user/company IDs for the current scope and discards the HTML and parsed document. It retains directory and calendar data in memory while in use. It stores team definitions, preferences, and the separately configured remote reader and publisher links in unencrypted Chrome local storage under the current verified or manual workspace. Manual labels are user-managed and can be reused by another user in the same browser profile. The links are removable and excluded from team exports. Publishing writes the admin snapshot to the selected SharePoint file; SharePoint controls its sharing, retention and recovery. Browser/network caching is separate. Existing user-only entries are preserved as ambiguous legacy data and copied only after explicit recovery confirmation. Team exports contain employee IDs and source scope, not leave records or file links; they are not anonymous. The [public privacy page][privacy] describes these practices for users.
 
 [extension-choice]: ../decisions/0001-use-browser-extension-for-team-leave.md
-[remote-source]: ../decisions/0005-remote-calendar-file-source.md
+[remote-source]: ../decisions/0004-remote-calendar-file-source.md
 [manifest]: ../../public/manifest.json
 [startup]: ../../public/transition.js
 [content]: ../../src/content.tsx

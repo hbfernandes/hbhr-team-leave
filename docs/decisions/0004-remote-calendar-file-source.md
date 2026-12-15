@@ -4,14 +4,14 @@ title: Add an alternate remote calendar file source
 description: Add an optional remote SharePoint calendar JSON file source alongside the live HBHR calendar, with per-workspace link and source persistence, automatic fetch on entry or switch, cross-tenant optional host permission, metadata validation, and coverage display.
 status: accepted
 created: 2026-12-04
-generated: { by: github-copilot, at: "2026-12-04T18:19:49Z" }
+generated: { by: github-copilot, at: "2026-12-15T18:27:00Z" }
 ---
 
 # Context
 
 Team Leave previously read leave records only from the same-origin HBHR `/home/get-calendar` endpoint through [`adapter.ts`][src-adapter], while employee records come from `/people-directory`. Users need a UI switch between the live HBHR calendar (**HBHR Calendar**), and an alternate remote shared calendar JSON file (**Remote Calendar**), such as a SharePoint sharing link, without losing their workspace settings across reloads or being blocked by a single SharePoint tenant or link format.
 
-The employee directory must remain HBHR `/people-directory`. Account identity verification (`GET /user/settings/profile`), company-and-user workspace scoping (`hbhr:company:<companyId>:user:<userId>`), explicit manual fallback scoping (`hbhr:manual:<label>`), and local-only storage from [ADR 0002][adr-0002] stay unchanged. Export or write-back of the remote file is out of scope; this decision includes no export implementation.
+The employee directory must remain HBHR `/people-directory`. Account identity verification (`GET /user/settings/profile`), company-and-user workspace scoping (`hbhr:company:<companyId>:user:<userId>`), explicit manual fallback scoping (`hbhr:manual:<label>`), and local-only storage from [ADR 0002][adr-0002] stay unchanged. Export or write-back of the remote file is out of scope for this decision; admin-mode SharePoint publishing was later added in [ADR 0005][adr-0005].
 
 The remote file uses the same structure as the HBHR calendar response (`success: true`, `calendar_data: [...]`), and adds top-level `coverage.start` (date-only string), `coverage.end` (date-only string), and `extracted_on` (UTC timestamp). The [`parseCalendar`][src-adapter] function ignores these added top-level fields.
 
@@ -113,7 +113,7 @@ Add a **Remote Calendar** calendar source option alongside **HBHR Calendar** in 
 
 - [ADR 0001 — Use a browser extension for team leave overlap][adr-0001]
 - [ADR 0002 — Scope workspaces by authenticated company and user identity][adr-0002]
-- [ADR 0004 — Add timeline period views][adr-0004]
+- [ADR 0005 — Publish the admin calendar to SharePoint][adr-0005]
 - [Runtime architecture][arch-extension]
 - [Implementation reference][ref-impl]
 - [Privacy policy][privacy]
@@ -126,7 +126,7 @@ Add a **Remote Calendar** calendar source option alongside **HBHR Calendar** in 
 
 [adr-0001]: 0001-use-browser-extension-for-team-leave.md
 [adr-0002]: 0002-authenticated-company-user-scope.md
-[adr-0004]: 0004-add-timeline-period-views.md
+[adr-0005]: 0005-publish-admin-calendar-to-sharepoint.md
 [arch-extension]: ../architecture/extension.md
 [ref-impl]: ../reference/implementation.md
 [privacy]: ../../store-assets/privacy.html
